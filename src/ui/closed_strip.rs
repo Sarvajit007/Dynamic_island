@@ -33,6 +33,7 @@ pub struct ClosedStripState<'a> {
     pub battery_charging: bool,
     pub hardware_moment: Option<&'a HardwareMoment>,
     pub moment_now_ms: u64,
+    pub is_24h: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -298,8 +299,12 @@ pub fn draw_closed_strip(
             let show_clock = !dots_on;
             let dots_end = draw_right_dots_only(d2d, hits, inner, state, input);
             let right_end = if show_clock {
-                let clock_w =
-                    draw_clock_12h(d2d, Rect::new(dots_end - 64.0, inner.y, 64.0, inner.h), false);
+                let clock_w = draw_clock(
+                    d2d,
+                    Rect::new(dots_end - 64.0, inner.y, 64.0, inner.h),
+                    false,
+                    state.is_24h,
+                );
                 dots_end - clock_w
             } else {
                 dots_end
@@ -342,19 +347,22 @@ pub fn draw_closed_strip(
         }
     }
 
-    // 5. Standard Closed Strip (`10:15 PM` on left, battery <=20% + privacy dots on right)
-    draw_clock_12h(d2d, Rect::new(inner.x, inner.y, 76.0, inner.h), true);
+    // 5. Standard Closed Strip (`22:15` or `10:15 PM` on left, battery <=20% + privacy dots on right)
+    draw_clock(
+        d2d,
+        Rect::new(inner.x, inner.y, 76.0, inner.h),
+        true,
+        state.is_24h,
+    );
     draw_right_dots_only(d2d, hits, inner, state, input);
 
     d2d.pop_layer();
     act
 }
 
-fn draw_clock_12h(d2d: &mut D2dEngine, rect: Rect, align_left: bool) -> f32 {
+fn draw_clock(d2d: &mut D2dEngine, rect: Rect, align_left: bool, is_24h: bool) -> f32 {
     let now = Local::now();
-    let time_s = now.format("%I:%M").to_string();
-    let time_trim = time_s.strip_prefix('0').unwrap_or(&time_s);
-    let ampm = now.format("%p").to_string();
+    let (time_s, ampm_opt) = crate::state::format_clock_parts(&now, is_24h);
 
     let st_t = TextStyle::default()
         .size(10.5)
@@ -362,29 +370,39 @@ fn draw_clock_12h(d2d: &mut D2dEngine, rect: Rect, align_left: bool) -> f32 {
         .color(Color::white(0.75))
         .vcenter()
         .nowrap();
-    let st_ap = TextStyle::default()
-        .size(8.0)
-        .semibold()
-        .color(Color::white(0.45))
-        .vcenter()
-        .nowrap();
+    let (tw, _) = d2d.measure_text(&time_s, 80.0, &st_t);
 
-    let (tw, _) = d2d.measure_text(time_trim, 80.0, &st_t);
-    let (aw, _) = d2d.measure_text(&ampm, 40.0, &st_ap);
-    let total_w = tw + 3.0 + aw;
-
-    let sx = if align_left {
-        rect.x
+    if let Some(ampm) = ampm_opt {
+        let st_ap = TextStyle::default()
+            .size(8.0)
+            .semibold()
+            .color(Color::white(0.45))
+            .vcenter()
+            .nowrap();
+        let (aw, _) = d2d.measure_text(&ampm, 40.0, &st_ap);
+        let total_w = tw + 3.0 + aw;
+        let sx = if align_left {
+            rect.x
+        } else {
+            rect.right() - total_w
+        };
+        d2d.draw_text(&time_s, Rect::new(sx, rect.y, tw + 2.0, rect.h), &st_t);
+        d2d.draw_text(
+            &ampm,
+            Rect::new(sx + tw + 3.0, rect.y + 1.0, aw + 2.0, rect.h),
+            &st_ap,
+        );
+        total_w
     } else {
-        rect.right() - total_w
-    };
-    d2d.draw_text(time_trim, Rect::new(sx, rect.y, tw + 2.0, rect.h), &st_t);
-    d2d.draw_text(
-        &ampm,
-        Rect::new(sx + tw + 3.0, rect.y + 1.0, aw + 2.0, rect.h),
-        &st_ap,
-    );
-    total_w
+        let total_w = tw;
+        let sx = if align_left {
+            rect.x
+        } else {
+            rect.right() - total_w
+        };
+        d2d.draw_text(&time_s, Rect::new(sx, rect.y, tw + 2.0, rect.h), &st_t);
+        total_w
+    }
 }
 
 fn draw_right_dots_only(
@@ -430,7 +448,12 @@ fn draw_right_status(
     input: &UiInput,
 ) -> f32 {
     let mut x = draw_right_dots_only(d2d, hits, inner, state, input);
-    let clock_w = draw_clock_12h(d2d, Rect::new(x - 64.0, inner.y, 64.0, inner.h), false);
+    let clock_w = draw_clock(
+        d2d,
+        Rect::new(x - 64.0, inner.y, 64.0, inner.h),
+        false,
+        state.is_24h,
+    );
     x -= clock_w;
     x
 }

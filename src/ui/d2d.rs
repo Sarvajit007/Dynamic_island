@@ -461,6 +461,12 @@ impl D2dEngine {
     }
 
     pub fn begin_frame(&mut self, hdc: HDC, phys_w: u32, phys_h: u32, scale: f32) -> bool {
+        self.begin_frame_region(hdc, phys_w, phys_h, scale)
+    }
+
+    /// Binds Direct2D to the top `[0..phys_w, 0..bind_h)` strip of `hdc` so closed-notch
+    /// frames only clear and rasterize the active notch height instead of the full 410px canvas.
+    pub fn begin_frame_region(&mut self, hdc: HDC, phys_w: u32, bind_h: u32, scale: f32) -> bool {
         let scale = scale.max(0.5);
         self.current_scale = scale;
         if self.ensure_target().is_none() {
@@ -472,8 +478,8 @@ impl D2dEngine {
             let sub = RECT {
                 left: 0,
                 top: 0,
-                right: phys_w as i32,
-                bottom: phys_h as i32,
+                right: phys_w.max(1) as i32,
+                bottom: bind_h.max(1) as i32,
             };
             if rt.BindDC(hdc, &sub).is_err() {
                 self.invalidate_device_resources();

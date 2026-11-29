@@ -1,10 +1,26 @@
 use crate::events::{NotifPayload, ToastAction, ToastInput, UiEvent, UiSender};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
+
+fn file_sig(path: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), modified))
+}
+
+fn wpndb_signature(db_path: &Path, wal_path: &Path) -> Option<((u64, u128), Option<(u64, u128)>)> {
+    let main_sig = file_sig(db_path)?;
+    Some((main_sig, file_sig(wal_path)))
+}
 
 pub struct NotificationWatcher {
     running: Arc<AtomicBool>,
@@ -37,11 +53,18 @@ impl NotificationWatcher {
                 return;
             }
 
+            let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
             let mut seen: Option<HashSet<String>> = None;
             let mut seed_max_at: i64 = 0;
+            let mut last_db_sig = None;
 
             while running.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(800));
+                std::thread::sleep(Duration::from_millis(1000));
+
+                let cur_sig = wpndb_signature(&db_path, &wal_path);
+                if seen.is_some() && cur_sig.is_some() && cur_sig == last_db_sig {
+                    continue;
+                }
 
                 let Ok(conn) = Connection::open_with_flags(
                     &db_path,
@@ -49,6 +72,7 @@ impl NotificationWatcher {
                 ) else {
                     continue;
                 };
+                last_db_sig = cur_sig;
 
                 let mut handlers: HashMap<i64, String> = HashMap::new();
                 if let Ok(mut stmt) = conn.prepare("SELECT RecordId, PrimaryId FROM NotificationHandler") {

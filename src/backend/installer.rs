@@ -328,13 +328,7 @@ pub fn set_run_at_startup(enable: bool, exe_path: Option<&Path>) -> Result<(), S
     unsafe {
         let mut hkey = HKEY::default();
         let sub = to_wide(RUN_KEY_PATH);
-        let st = RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(sub.as_ptr()),
-            Some(0),
-            KEY_SET_VALUE,
-            &mut hkey,
-        );
+        let st = RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), &mut hkey);
         if st.0 != 0 {
             return Err(format!("buka registry Run gagal (kode {})", st.0));
         }
@@ -358,6 +352,28 @@ pub fn set_run_at_startup(enable: bool, exe_path: Option<&Path>) -> Result<(), S
             Ok(())
         };
         let _ = RegCloseKey(hkey);
+
+        // Clear any stale Windows Task Manager StartupApproved disable flags.
+        let mut approved_hkey = HKEY::default();
+        let approved_sub = to_wide(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+        );
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(approved_sub.as_ptr()),
+            Some(0),
+            KEY_SET_VALUE,
+            &mut approved_hkey,
+        )
+        .0 == 0
+        {
+            let _ = RegDeleteValueW(approved_hkey, PCWSTR(legacy.as_ptr()));
+            if enable {
+                let name = to_wide("SelaBar");
+                let _ = RegDeleteValueW(approved_hkey, PCWSTR(name.as_ptr()));
+            }
+            let _ = RegCloseKey(approved_hkey);
+        }
         res
     }
 }

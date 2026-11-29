@@ -20,6 +20,9 @@ fn default_dock_size() -> String {
 fn default_notch_size() -> String {
     "default".to_string()
 }
+fn default_time_format() -> String {
+    "24h".to_string()
+}
 fn default_tts_voice() -> String {
     "auto".to_string()
 }
@@ -114,6 +117,8 @@ pub struct Settings {
     pub dock_size: String,
     #[serde(default = "default_notch_size")]
     pub notch_size: String,
+    #[serde(default = "default_time_format")]
+    pub time_format: String,
     #[serde(default)]
     pub hidden_views: Vec<String>,
     #[serde(default = "default_collapsed_right")]
@@ -207,6 +212,7 @@ impl Default for Settings {
             dock_side: default_dock_side(),
             dock_size: default_dock_size(),
             notch_size: default_notch_size(),
+            time_format: default_time_format(),
             hidden_views: Vec::new(),
             collapsed_right: default_collapsed_right(),
             catch_screenshots: true,
@@ -338,6 +344,11 @@ impl Settings {
         if !matches!(self.notch_size.as_str(), "small" | "default" | "large") {
             self.notch_size = default_notch_size();
         }
+        if self.time_format.trim().eq_ignore_ascii_case("12h") {
+            self.time_format = "12h".to_string();
+        } else {
+            self.time_format = "24h".to_string();
+        }
         if self.companion_sleeps == "time" || self.companion_sleeps.trim().is_empty() {
             self.companion_sleeps = default_companion_sleeps();
         }
@@ -352,6 +363,10 @@ impl Settings {
             "large" => 1.14,
             _ => 1.0,
         }
+    }
+
+    pub fn is_24h(&self) -> bool {
+        self.time_format != "12h"
     }
 
     pub fn accent_hex(&self) -> &'static str {
@@ -549,9 +564,68 @@ pub fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Formats a local timestamp as `"14:05"` (24h) or `"2:05 PM"` (12h).
+pub fn format_time_local(dt: &chrono::DateTime<chrono::Local>, is_24h: bool) -> String {
+    let (hm, ampm) = format_clock_parts(dt, is_24h);
+    match ampm {
+        Some(ap) => format!("{} {}", hm, ap),
+        None => hm,
+    }
+}
+
+/// Splits a local timestamp into `(main_hm, optional_ampm)` for styled clock rendering.
+pub fn format_clock_parts(
+    dt: &chrono::DateTime<chrono::Local>,
+    is_24h: bool,
+) -> (String, Option<String>) {
+    if is_24h {
+        (dt.format("%H:%M").to_string(), None)
+    } else {
+        let raw = dt.format("%I:%M").to_string();
+        let trimmed = raw.strip_prefix('0').unwrap_or(&raw).to_string();
+        (trimmed, Some(dt.format("%p").to_string()))
+    }
+}
+
+/// Formats a Unix-millisecond epoch timestamp in local time according to `is_24h`.
+pub fn format_epoch_time(epoch_ms: i64, is_24h: bool) -> String {
+    chrono::DateTime::from_timestamp_millis(epoch_ms)
+        .map(|dt| format_time_local(&dt.with_timezone(&chrono::Local), is_24h))
+        .unwrap_or_default()
+}
+
+/// Formats a stored `"HH:MM"` (or `"H:MM"` / `"HH.MM"`) string in 24h (`"21:30"`) or 12h (`"9:30 PM"`).
+pub fn format_hhmm_str(raw: &str, is_24h: bool) -> String {
+    let trimmed = raw.trim();
+    let clean = trimmed.replace('.', ":");
+    let Some((h_s, m_s)) = clean.split_once(':') else {
+        return trimmed.to_string();
+    };
+    let Ok(hh) = h_s.trim().parse::<u32>() else {
+        return trimmed.to_string();
+    };
+    let Ok(mm) = m_s.trim().parse::<u32>() else {
+        return trimmed.to_string();
+    };
+    if hh >= 24 || mm >= 60 {
+        return trimmed.to_string();
+    }
+    if is_24h {
+        format!("{:02}:{:02}", hh, mm)
+    } else {
+        let hr12 = match hh % 12 {
+            0 => 12,
+            h => h,
+        };
+        let mer = if hh < 12 { "AM" } else { "PM" };
+        format!("{}:{:02} {}", hr12, mm, mer)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{format_clock_parts, format_hhmm_str, format_time_local, Settings};
+    use chrono::TimeZone;
     use serde_json::json;
 
     #[test]
@@ -585,5 +659,30 @@ mod tests {
         assert!(Settings::default().dn_router_base_url.is_empty());
         assert!(Settings::from_value(&json!({})).dn_router_base_url.is_empty());
         assert_eq!(Settings::from_value(&json!({})).dn_ai_primary_provider, "auto");
+    }
+
+    #[test]
+    fn time_format_defaults_to_24h_and_formats_both_modes() {
+        assert!(Settings::default().is_24h());
+        assert_eq!(Settings::from_value(&json!({})).time_format, "24h");
+        assert!(!Settings::from_value(&json!({ "timeFormat": "12h" })).is_24h());
+        assert!(Settings::from_value(&json!({ "timeFormat": "invalid" })).is_24h());
+
+        let dt = chrono::Local.with_ymd_and_hms(2026, 11, 28, 14, 5, 0).single().unwrap();
+        assert_eq!(format_time_local(&dt, true), "14:05");
+        assert_eq!(format_time_local(&dt, false), "2:05 PM");
+        assert_eq!(format_clock_parts(&dt, true), ("14:05".to_string(), None));
+        assert_eq!(
+            format_clock_parts(&dt, false),
+            ("2:05".to_string(), Some("PM".to_string()))
+        );
+
+        assert_eq!(format_hhmm_str("00:05", true), "00:05");
+        assert_eq!(format_hhmm_str("00:05", false), "12:05 AM");
+        assert_eq!(format_hhmm_str("09:30", true), "09:30");
+        assert_eq!(format_hhmm_str("09:30", false), "9:30 AM");
+        assert_eq!(format_hhmm_str("12:00", false), "12:00 PM");
+        assert_eq!(format_hhmm_str("21:45", true), "21:45");
+        assert_eq!(format_hhmm_str("21:45", false), "9:45 PM");
     }
 }

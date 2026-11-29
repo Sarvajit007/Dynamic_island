@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const WM_APP_WAKE: u32 = 0x8001;
+pub const WM_APP_SYNC_ZORDER: u32 = 0x8005;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HwndHandle(pub isize);
@@ -356,6 +357,7 @@ pub enum UiEvent {
     NetworkChanged { connected: bool },
     LiveUsageUpdated(LiveUsage),
     PhotoPicked(String),
+    OutsideClick,
     WindowBoundsResynced,
     RequestRedraw,
     SetClickThrough(bool),

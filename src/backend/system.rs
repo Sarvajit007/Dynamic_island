@@ -4749,6 +4749,8 @@ fn collect_yt_videos(v: &Value, out: &mut Vec<(u64, String, String, String)>) {
 }
 
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const STARTUP_APPROVED_RUN_PATH: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const RUN_VALUE_NAME: &str = "SelaBar";
 const LEGACY_RUN_VALUE_NAME: &str = "DeskNotch";
 
@@ -4966,8 +4968,8 @@ pub fn ensure_app_registration() {
 
 pub fn set_start_on_boot(enable: bool) -> Result<bool, String> {
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-        KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+        RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
     };
     const ERROR_FILE_NOT_FOUND: i32 = 2;
 
@@ -4976,26 +4978,21 @@ pub fn set_start_on_boot(enable: bool) -> Result<bool, String> {
         let subkey = to_wide(RUN_KEY_PATH);
         let name = to_wide(RUN_VALUE_NAME);
         let legacy_name = to_wide(LEGACY_RUN_VALUE_NAME);
-        let status = RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            0,
-            KEY_SET_VALUE | KEY_QUERY_VALUE,
-            &mut hkey,
-        );
+        let status = RegCreateKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &mut hkey);
         if status != 0 {
-            return Err(format!("buka registry Run gagal (kode {})", status));
+            return Err(format!("buka/buat registry Run gagal (kode {})", status));
         }
 
         // Remove stale legacy DeskNotch autostart value so Windows never launches duplicates.
         let _ = RegDeleteValueW(hkey, legacy_name.as_ptr());
 
         let result = if enable {
-            let exe = std::env::current_exe()
+            let raw_exe = std::env::current_exe()
                 .map_err(|e| format!("path exe tidak tersedia: {}", e))?;
-            if is_dev_build_exe(&exe) {
+            if is_dev_build_exe(&raw_exe) {
                 Ok(false)
             } else {
+                let exe = strip_verbatim_prefix_path(&raw_exe);
                 let cmdline = format!("\"{}\"", exe.display());
                 let val = to_wide(&cmdline);
                 let st = RegSetValueExW(
@@ -5007,6 +5004,10 @@ pub fn set_start_on_boot(enable: bool) -> Result<bool, String> {
                     (val.len() as u32) * 2,
                 );
                 if st == 0 {
+                    crate::backend::logfile::append(&format!(
+                        "[startup] registered Run\\SelaBar = {}",
+                        cmdline
+                    ));
                     Ok(true)
                 } else {
                     Err(format!("tulis nilai Run gagal (kode {})", st))
@@ -5015,12 +5016,32 @@ pub fn set_start_on_boot(enable: bool) -> Result<bool, String> {
         } else {
             let st = RegDeleteValueW(hkey, name.as_ptr());
             if st == 0 || st == ERROR_FILE_NOT_FOUND as u32 {
+                crate::backend::logfile::append("[startup] removed Run\\SelaBar");
                 Ok(true)
             } else {
                 Err(format!("hapus nilai Run gagal (kode {})", st))
             }
         };
         RegCloseKey(hkey);
+
+        // Clear any stale Windows Task Manager StartupApproved disable flags so Run takes effect.
+        let mut approved_hkey: HKEY = std::ptr::null_mut();
+        let approved_sub = to_wide(STARTUP_APPROVED_RUN_PATH);
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            approved_sub.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut approved_hkey,
+        ) == 0
+        {
+            let _ = RegDeleteValueW(approved_hkey, legacy_name.as_ptr());
+            if enable {
+                let _ = RegDeleteValueW(approved_hkey, name.as_ptr());
+            }
+            RegCloseKey(approved_hkey);
+        }
+
         result
     }
 }
@@ -5174,9 +5195,42 @@ pub async fn join_meeting_smart(link: MeetingLink) -> Value {
 }
 
 pub fn poll_voip_call_window() -> Option<NotifPayload> {
-    let windows = unsafe { enum_visible_windows() };
-    for w in windows {
-        let stem_low = w.stem.to_lowercase();
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut tbuf = [0u16; 256];
+        let tlen = GetWindowTextW(hwnd, &mut tbuf);
+        if tlen <= 0 {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&tbuf[..tlen as usize]);
+        let tl = title.to_lowercase();
+        let is_call_win = [
+            "incoming call",
+            "panggilan masuk",
+            "is calling",
+            "menelepon anda",
+            "panggilan suara masuk",
+            "panggilan video masuk",
+        ]
+        .iter()
+        .any(|k| tl.contains(k));
+        if !is_call_win {
+            return BOOL(1);
+        }
+
+        // Only resolve process image stem when a window title actually matches an incoming call.
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let (stem, _) = process_stem_and_path(pid);
+        let stem_low = stem.to_lowercase();
         let is_voip = [
             "whatsapp",
             "zapfast",
@@ -5194,49 +5248,46 @@ pub fn poll_voip_call_window() -> Option<NotifPayload> {
         .iter()
         .any(|s| stem_low.contains(s));
         if !is_voip {
-            continue;
+            return BOOL(1);
         }
-        let tl = w.title.to_lowercase();
-        let is_call_win = [
-            "incoming call",
-            "panggilan masuk",
-            "is calling",
-            "menelepon anda",
-            "panggilan suara masuk",
-            "panggilan video masuk",
-        ]
-        .iter()
-        .any(|k| tl.contains(k));
-        if is_call_win {
-            let app_lbl = if stem_low.contains("zapfast") {
-                "ZapFast"
-            } else if stem_low.contains("whatsapp") || tl.contains("whatsapp") {
-                "WhatsApp"
-            } else if stem_low.contains("discord") || tl.contains("discord") {
-                "Discord"
-            } else if stem_low.contains("telegram") || tl.contains("telegram") {
-                "Telegram"
-            } else if stem_low.contains("zoom") {
-                "Zoom"
-            } else if stem_low.contains("teams") || tl.contains("teams") {
-                "Teams"
-            } else {
-                "Browser"
-            };
-            return Some(NotifPayload {
-                id: format!("win:{}", w.hwnd),
-                launch: w.hwnd.to_string(),
-                app: app_lbl.to_string(),
-                raw_app: w.stem,
-                title: w.title.clone(),
-                body: format!("Panggilan masuk di {}", app_lbl),
-                scenario: "incomingCall".to_string(),
-                is_call: true,
-                ..Default::default()
-            });
-        }
+
+        let app_lbl = if stem_low.contains("zapfast") {
+            "ZapFast"
+        } else if stem_low.contains("whatsapp") || tl.contains("whatsapp") {
+            "WhatsApp"
+        } else if stem_low.contains("discord") || tl.contains("discord") {
+            "Discord"
+        } else if stem_low.contains("telegram") || tl.contains("telegram") {
+            "Telegram"
+        } else if stem_low.contains("zoom") {
+            "Zoom"
+        } else if stem_low.contains("teams") || tl.contains("teams") {
+            "Teams"
+        } else {
+            "Browser"
+        };
+
+        let out = &mut *(lparam.0 as *mut Option<NotifPayload>);
+        let hw = hwnd.0 as isize;
+        *out = Some(NotifPayload {
+            id: format!("win:{}", hw),
+            launch: hw.to_string(),
+            app: app_lbl.to_string(),
+            raw_app: stem,
+            title,
+            body: format!("Panggilan masuk di {}", app_lbl),
+            scenario: "incomingCall".to_string(),
+            is_call: true,
+            ..Default::default()
+        });
+        BOOL(0)
     }
-    None
+
+    let mut found: Option<NotifPayload> = None;
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut found as *mut Option<NotifPayload> as isize));
+    }
+    found
 }
 
 /// Consecutive call-window polls that must come back empty before we declare

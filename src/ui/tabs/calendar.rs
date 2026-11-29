@@ -121,6 +121,7 @@ pub fn draw_calendar(
     d2d: &mut D2dEngine,
     hits: &mut HitRegistry,
     notch_rect: Rect,
+    is_24h: bool,
     events: &[CalendarEvent],
     reminders: &[ReminderItem],
     state: &mut CalendarTabState,
@@ -465,24 +466,25 @@ pub fn draw_calendar(
             if rh.hovered {
                 d2d.fill_rounded_rect(row, 8.0, Color::white(0.06));
             }
+            let start_lbl = crate::state::format_hhmm_str(&ev.time, is_24h);
             let time_label = if !ev.end_time.is_empty() {
-                format!("{}-{}", ev.time, ev.end_time)
+                let end_lbl = crate::state::format_hhmm_str(&ev.end_time, is_24h);
+                format!("{}-{}", start_lbl, end_lbl)
             } else {
-                ev.time.clone()
+                start_lbl
             };
-            let pill_w = if ev.end_time.is_empty() { 44.0 } else { 72.0 };
+            let pill_st = TextStyle::default()
+                .size(9.5)
+                .semibold()
+                .color(Color::rgb(251, 191, 36))
+                .center()
+                .vcenter()
+                .nowrap();
+            let (tw, _) = d2d.measure_text(&time_label, 140.0, &pill_st);
+            let pill_w = (tw + 14.0).clamp(44.0, 124.0);
             let pill = Rect::new(row.x + 4.0, row.center_y() - 9.0, pill_w, 18.0);
             d2d.fill_rounded_rect(pill, 6.0, Color::rgba(251, 146, 60, 0.15));
-            d2d.draw_text(
-                &time_label,
-                pill,
-                &TextStyle::default()
-                    .size(9.5)
-                    .semibold()
-                    .color(Color::rgb(251, 191, 36))
-                    .center()
-                    .vcenter(),
-            );
+            d2d.draw_text(&time_label, pill, &pill_st);
 
             let meeting = system::detect_meeting_link(&ev.note)
                 .or_else(|| system::detect_meeting_link(&ev.title));

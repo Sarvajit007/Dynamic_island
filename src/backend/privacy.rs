@@ -71,15 +71,39 @@ fn process_stem_from_pid(pid: u32) -> Option<String> {
 }
 
 fn query_coreaudio_capture_apps() -> DeviceAccess {
+    use std::cell::RefCell;
+    thread_local! {
+        static AUDIO_ENUM: RefCell<Option<IMMDeviceEnumerator>> = const { RefCell::new(None) };
+    }
+
     let mut apps = Vec::new();
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let Ok(enm) =
-            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            return DeviceAccess::default();
-        };
-        let Ok(col) = enm.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else {
+        let col_opt = AUDIO_ENUM.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = CoCreateInstance::<_, IMMDeviceEnumerator>(
+                    &MMDeviceEnumerator,
+                    None,
+                    CLSCTX_ALL,
+                )
+                .ok();
+            }
+            if let Some(enm) = slot.as_ref() {
+                if let Ok(col) = enm.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) {
+                    return Some(col);
+                }
+            }
+            *slot = CoCreateInstance::<_, IMMDeviceEnumerator>(
+                &MMDeviceEnumerator,
+                None,
+                CLSCTX_ALL,
+            )
+            .ok();
+            slot.as_ref()
+                .and_then(|enm| enm.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE).ok())
+        });
+        let Some(col) = col_opt else {
             return DeviceAccess::default();
         };
         let count = col.GetCount().unwrap_or(0);
@@ -362,6 +386,10 @@ fn merge_device(live: DeviceAccess, reg: DeviceAccess) -> DeviceAccess {
 }
 
 pub fn read_state(recent_secs: i64) -> PrivacySnapshot {
+    read_state_inner(recent_secs, true)
+}
+
+fn read_state_inner(recent_secs: i64, scan_reg_cam: bool) -> PrivacySnapshot {
     ensure_camera_monitor_started();
     let live_mic = query_coreaudio_capture_apps();
     let live_mic_apps = live_mic.apps.clone();
@@ -374,12 +402,20 @@ pub fn read_state(recent_secs: i64) -> PrivacySnapshot {
         apps: mf_cam_apps,
     };
 
-    let reg_mic = scan_device_registry("microphone", recent_secs);
-    let reg_cam = scan_device_registry("webcam", recent_secs);
+    // CoreAudio is the ground truth for active capture sessions: when `recent_secs == 0`
+    // (real-time polling), microphone ConsentStore entries are ignored anyway, so skip
+    // walking hundreds of HKCU/HKLM registry subkeys on every tick.
+    let reg_mic = if recent_secs > 0 && !live_mic.in_use {
+        scan_device_registry("microphone", recent_secs)
+    } else {
+        DeviceAccess::default()
+    };
+    let reg_cam = if recent_secs > 0 || (scan_reg_cam && !live_cam.in_use) {
+        scan_device_registry("webcam", recent_secs)
+    } else {
+        DeviceAccess::default()
+    };
 
-    // CoreAudio is the ground truth for active capture sessions: browsers often
-    // leave ConsentStore LastUsedTimeStop == 0 after a WebRTC call ends, so do
-    // not let a stale browser ConsentStore entry keep `mic.in_use` stuck true.
     let mic_apps = if live_mic.in_use {
         live_mic.apps.clone()
     } else if reg_mic.in_use && recent_secs > 0 {
@@ -498,7 +534,12 @@ pub fn changed(a: &PrivacySnapshot, b: &PrivacySnapshot) -> bool {
 }
 
 pub fn poll_changed(last: &mut PrivacySnapshot) -> Option<PrivacySnapshot> {
-    let now = read_state(0);
+    static POLL_TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tick = POLL_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // MediaFoundation IMFSensorActivityMonitor delivers real-time camera events with zero polling;
+    // only run the ConsentStore webcam registry fallback every 4th tick (~4.4s) when MF reports idle.
+    let scan_reg_cam = tick % 4 == 0;
+    let now = read_state_inner(0, scan_reg_cam);
     if changed(last, &now) {
         *last = now.clone();
         Some(now)

@@ -1,8 +1,8 @@
 use crate::backend::click_through::{self, ClickThroughManager};
-use crate::backend::display::{sync_notch_window, window_scale_factor};
+use crate::backend::display::{monitor_top_for_hwnd, sync_notch_window, sync_zorder_with_myfinder, window_scale_factor};
 use crate::backend::store::StoreManager;
 use crate::backend::win::capture_paste_target;
-use crate::events::{HwndHandle, UiEvent, UiSender, WM_APP_WAKE};
+use crate::events::{HwndHandle, UiEvent, UiSender, WM_APP_SYNC_ZORDER, WM_APP_WAKE};
 use crate::ui::d2d::{D2dEngine, Rect};
 use crate::ui::widgets::{CursorKind, KeyEvent, UiInput};
 use crate::voice::hotkey::HotkeyManager;
@@ -29,18 +29,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowLongPtrW,
-    GetWindowRect, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassExW, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow,
-    TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GWLP_USERDATA,
-    HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, MA_NOACTIVATE, MSG, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP, WS_VISIBLE,
+    GetWindowRect, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage,
+    RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer, SetWindowDisplayAffinity,
+    SetWindowLongPtrW, ShowWindow, TranslateMessage, UpdateLayeredWindow,
+    UpdateLayeredWindowIndirect, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GWLP_USERDATA, HTCLIENT,
+    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM, MA_NOACTIVATE, MSG, SWP_NOMOVE,
+    SWP_NOZORDER, SW_SHOWNOACTIVATE, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSKEYDOWN,
+    WM_TIMER, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WA_INACTIVE: usize = 0;
 
 const TIMER_RENDER_ID: usize = 1;
 const WM_APP_TRAY_QUIT: u32 = WM_APP + 99;
@@ -52,7 +55,11 @@ pub struct FrameDirectives {
     pub capture_escape: bool,
     pub interactive_bounds: Vec<Rect>,
     pub hide_in_screenshots: bool,
+    pub is_open: bool,
     pub is_animating: bool,
+    /// Optional explicit timer cadence in ms (0 = derive from `is_animating` / `wants_focus`).
+    /// Keeps active springs at 16ms while letting closed-strip equalizers / slow glows run at ~18 FPS (55ms).
+    pub frame_interval_ms: u32,
     pub target_display_id: String,
     pub request_redraw: bool,
 }
@@ -65,7 +72,9 @@ impl Default for FrameDirectives {
             capture_escape: false,
             interactive_bounds: Vec::new(),
             hide_in_screenshots: true,
+            is_open: false,
             is_animating: false,
+            frame_interval_ms: 0,
             target_display_id: String::new(),
             request_redraw: false,
         }
@@ -73,7 +82,14 @@ impl Default for FrameDirectives {
 }
 
 pub trait UiApp {
-    fn on_event(&mut self, ev: UiEvent);
+    /// Handles a background event; returns `true` when visual output may have changed.
+    fn on_event(&mut self, ev: UiEvent) -> bool;
+    /// Lightweight housekeeping on idle timer ticks (due reminders, calendar alerts, minute rollover).
+    /// Returning `false` skips Direct2D rasterization and `UpdateLayeredWindow` completely.
+    fn on_idle_tick(&mut self, now_ms: u64) -> bool;
+    /// Conservative maximum logical Y needed for the upcoming frame so closed frames only
+    /// clear/upload the top strip of the layered surface.
+    fn predicted_dirty_bottom(&self, canvas_h: f32) -> f32;
     fn render(
         &mut self,
         d2d: &mut D2dEngine,
@@ -179,6 +195,9 @@ struct WindowHost<A: UiApp> {
     last_display_id: String,
     timer_ms: u32,
     dirty: bool,
+    full_upload_needed: bool,
+    prev_dirty_bottom_phys: u32,
+    last_win_pos: (i32, i32),
 }
 
 impl<A: UiApp> WindowHost<A> {
@@ -219,7 +238,8 @@ impl<A: UiApp> WindowHost<A> {
         (scale, wr.left, wr.top, pw, ph)
     }
 
-    fn drain_events(&mut self) {
+    fn drain_events(&mut self) -> bool {
+        let mut visual_change = false;
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 UiEvent::SetClickThrough(ignore) => {
@@ -229,15 +249,36 @@ impl<A: UiApp> WindowHost<A> {
                     }
                 }
                 other => {
-                    self.app.on_event(other);
-                    self.dirty = true;
+                    if self.app.on_event(other) {
+                        self.dirty = true;
+                        visual_change = true;
+                    }
                 }
             }
         }
+        visual_change
+    }
+
+    fn handle_wake(&mut self) {
+        let changed = self.drain_events();
+        if changed || self.dirty {
+            self.tick_and_render();
+        }
+    }
+
+    fn handle_timer(&mut self) {
+        let changed = self.drain_events();
+        if !changed && !self.dirty && self.timer_ms >= 400 {
+            let now_ms = (Instant::now() - self.start_time).as_millis() as u64;
+            if !self.app.on_idle_tick(now_ms) {
+                return;
+            }
+        }
+        self.tick_and_render();
     }
 
     fn tick_and_render(&mut self) {
-        self.drain_events();
+        let _ = self.drain_events();
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.1);
         self.last_frame = now;
@@ -248,10 +289,28 @@ impl<A: UiApp> WindowHost<A> {
         let canvas_w = phys_w as f32 / scale;
         let canvas_h = phys_h as f32 / scale;
 
+        let dib_recreated = self.dib.w != phys_w || self.dib.h != phys_h;
         if !self.dib.ensure(phys_w, phys_h) {
             return;
         }
-        if !self.d2d.begin_frame(self.dib.mem_dc, phys_w, phys_h, scale) {
+        if dib_recreated || self.last_win_pos != (win_x, win_y) {
+            self.full_upload_needed = true;
+            self.prev_dirty_bottom_phys = phys_h;
+            self.last_win_pos = (win_x, win_y);
+        }
+
+        let pred_bottom_log = self.app.predicted_dirty_bottom(canvas_h).clamp(1.0, canvas_h);
+        let cur_bottom_phys = ((pred_bottom_log * scale).ceil() as u32).clamp(1, phys_h);
+        let bind_bottom_phys = if self.full_upload_needed {
+            phys_h
+        } else {
+            cur_bottom_phys.max(self.prev_dirty_bottom_phys).min(phys_h)
+        };
+
+        if !self
+            .d2d
+            .begin_frame_region(self.dib.mem_dc, phys_w, bind_bottom_phys, scale)
+        {
             return;
         }
 
@@ -259,6 +318,40 @@ impl<A: UiApp> WindowHost<A> {
             .app
             .render(&mut self.d2d, &self.input, canvas_w, canvas_h, scale);
         self.d2d.end_frame();
+
+        // Check actual drawn height against our bound strip; if the notch opened on this
+        // exact frame (e.g. hover/click), immediately force a full-height repaint once so
+        // no pixel below `bind_bottom_phys` can ever clip.
+        let actual_max_y = dir
+            .interactive_bounds
+            .iter()
+            .map(|r| r.bottom() + 40.0)
+            .fold(0.0f32, f32::max)
+            .min(canvas_h);
+        let actual_bottom_phys = ((actual_max_y * scale).ceil() as u32).clamp(1, phys_h);
+        let final_bind_phys = if actual_bottom_phys > bind_bottom_phys {
+            self.full_upload_needed = true;
+            if self.d2d.begin_frame_region(self.dib.mem_dc, phys_w, phys_h, scale) {
+                let repaint_input = UiInput {
+                    left_pressed: false,
+                    left_released: false,
+                    right_pressed: false,
+                    wheel_y: 0.0,
+                    wheel_x: 0.0,
+                    keys: Vec::new(),
+                    chars: Vec::new(),
+                    dt: 0.001,
+                    ..self.input.clone()
+                };
+                let _ = self
+                    .app
+                    .render(&mut self.d2d, &repaint_input, canvas_w, canvas_h, scale);
+                self.d2d.end_frame();
+            }
+            phys_h
+        } else {
+            bind_bottom_phys
+        };
 
         unsafe {
             let pt_dst = POINT { x: win_x, y: win_y };
@@ -273,18 +366,45 @@ impl<A: UiApp> WindowHost<A> {
                 SourceConstantAlpha: 255,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
-            let _ = UpdateLayeredWindow(
-                self.hwnd,
-                None,
-                Some(&pt_dst),
-                Some(&sz),
-                Some(self.dib.mem_dc),
-                Some(&pt_src),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
+            let used_partial = if !self.full_upload_needed && final_bind_phys < phys_h {
+                let dirty_rc = RECT {
+                    left: 0,
+                    top: 0,
+                    right: phys_w as i32,
+                    bottom: final_bind_phys as i32,
+                };
+                let info = UPDATELAYEREDWINDOWINFO {
+                    cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                    hdcDst: HDC::default(),
+                    pptDst: &pt_dst,
+                    psize: &sz,
+                    hdcSrc: self.dib.mem_dc,
+                    pptSrc: &pt_src,
+                    crKey: COLORREF(0),
+                    pblend: &blend,
+                    dwFlags: ULW_ALPHA,
+                    prcDirty: &dirty_rc,
+                };
+                UpdateLayeredWindowIndirect(self.hwnd, &info).as_bool()
+            } else {
+                false
+            };
+            if !used_partial {
+                let _ = UpdateLayeredWindow(
+                    self.hwnd,
+                    None,
+                    Some(&pt_dst),
+                    Some(&sz),
+                    Some(self.dib.mem_dc),
+                    Some(&pt_src),
+                    COLORREF(0),
+                    Some(&blend),
+                    ULW_ALPHA,
+                );
+                self.full_upload_needed = false;
+            }
         }
+        self.prev_dirty_bottom_phys = cur_bottom_phys.max(actual_bottom_phys).min(phys_h);
 
         self.apply_directives(dir);
 
@@ -313,6 +433,7 @@ impl<A: UiApp> WindowHost<A> {
             })
             .collect();
         self.click_through.update_bounds(ct_rects);
+        self.click_through.set_notch_open(dir.is_open);
 
         // 2. Dynamic Escape hotkey capture (reconciled with cooldown on conflict)
         if dir.capture_escape != self.last_capture_escape {
@@ -370,9 +491,13 @@ impl<A: UiApp> WindowHost<A> {
             sync_notch_window(handle, &st);
         }
 
-        // 6. Adaptive timer cadence (14ms while animating/interacting, 250ms/1000ms idle)
-        let desired_ms = if dir.is_animating || dir.request_redraw || self.dirty {
-            14
+        // 6. Adaptive timer cadence (16ms fast springs/voice, 55ms passive equalizer/glow, 250-1000ms idle)
+        let desired_ms = if dir.request_redraw {
+            16
+        } else if dir.frame_interval_ms > 0 {
+            dir.frame_interval_ms.clamp(16, 1000)
+        } else if dir.is_animating {
+            16
         } else if !dir.interactive_bounds.is_empty() && dir.wants_focus {
             250
         } else {
@@ -476,6 +601,9 @@ pub fn run_window<A: UiApp + 'static>(
             last_display_id: String::new(),
             timer_ms: 16,
             dirty: true,
+            full_upload_needed: true,
+            prev_dirty_bottom_phys: 0,
+            last_win_pos: (i32::MIN, i32::MIN),
         }));
 
         let raw_ptr = Rc::into_raw(host.clone());
@@ -568,7 +696,8 @@ unsafe extern "system" fn wnd_proc<A: UiApp + 'static>(
                         h.tracking_leave = true;
                     }
                 }
-                let should_render = first_enter || h.timer_ms > 16;
+                let should_render = first_enter
+                    || (h.timer_ms > 16 && h.last_frame.elapsed() >= Duration::from_millis(14));
                 drop(h);
                 if should_render {
                     if let Ok(mut h) = rc.try_borrow_mut() {
@@ -687,6 +816,51 @@ unsafe extern "system" fn wnd_proc<A: UiApp + 'static>(
             }
             return LRESULT(0);
         }
+        WM_ACTIVATE => {
+            if (wparam.0 & 0xFFFF) == WA_INACTIVE {
+                if let Some(rc) = host_from_hwnd::<A>(hwnd) {
+                    if let Ok(mut h) = rc.try_borrow_mut() {
+                        if h.last_wants_focus && h.app.on_event(UiEvent::OutsideClick) {
+                            h.dirty = true;
+                            h.tick_and_render();
+                        }
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGING => {
+            if IsWindowVisible(hwnd).as_bool() && lparam.0 != 0 {
+                let wp = &mut *(lparam.0 as *mut WINDOWPOS);
+                if (wp.flags & SWP_NOZORDER).0 == 0 && wp.hwndInsertAfter != HWND_NOTOPMOST {
+                    wp.hwndInsertAfter = HWND_TOPMOST;
+                }
+                if (wp.flags & SWP_NOMOVE).0 == 0 {
+                    if let Some(mon_top) = monitor_top_for_hwnd(HwndHandle(hwnd.0 as isize)) {
+                        if wp.y > mon_top {
+                            wp.y = mon_top;
+                        }
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+            if let Some(rc) = host_from_hwnd::<A>(hwnd) {
+                if let Ok(st) = rc.try_borrow().map(|h| h.store.clone()) {
+                    sync_notch_window(HwndHandle(hwnd.0 as isize), &st);
+                }
+                if let Ok(mut h) = rc.try_borrow_mut() {
+                    h.dirty = true;
+                    h.full_upload_needed = true;
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_APP_SYNC_ZORDER => {
+            sync_zorder_with_myfinder(HwndHandle(hwnd.0 as isize));
+            return LRESULT(0);
+        }
         WM_DPICHANGED => {
             if let Some(rc) = host_from_hwnd::<A>(hwnd) {
                 let suggested = &*(lparam.0 as *const RECT);
@@ -695,15 +869,24 @@ unsafe extern "system" fn wnd_proc<A: UiApp + 'static>(
                     sync_notch_window(HwndHandle(hwnd.0 as isize), &st);
                 }
                 if let Ok(mut h) = rc.try_borrow_mut() {
+                    h.full_upload_needed = true;
                     h.tick_and_render();
                 }
             }
             return LRESULT(0);
         }
-        WM_APP_WAKE | WM_TIMER => {
+        WM_APP_WAKE => {
             if let Some(rc) = host_from_hwnd::<A>(hwnd) {
                 if let Ok(mut h) = rc.try_borrow_mut() {
-                    h.tick_and_render();
+                    h.handle_wake();
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER => {
+            if let Some(rc) = host_from_hwnd::<A>(hwnd) {
+                if let Ok(mut h) = rc.try_borrow_mut() {
+                    h.handle_timer();
                 }
             }
             return LRESULT(0);

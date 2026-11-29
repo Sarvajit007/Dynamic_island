@@ -99,7 +99,9 @@ impl VoiceActivityDetector {
             }
         }
 
-        if now.duration_since(self.start_time) >= self.config.hard_cap_duration {
+        if !self.config.hard_cap_duration.is_zero()
+            && now.duration_since(self.start_time) >= self.config.hard_cap_duration
+        {
             self.state = VadState::Finished(VadFinishReason::HardCapTimeout);
             return (rms, false, Some(VadFinishReason::HardCapTimeout));
         }
@@ -270,5 +272,50 @@ mod tests {
         assert!(mid.is_none());
         let (_, _, done) = vad.process_chunk_at(&fan, t0 + Duration::from_millis(1450));
         assert_eq!(done, Some(VadFinishReason::SilenceTimeout));
+    }
+
+    #[test]
+    fn unlimited_duration_never_cuts_off_long_speech_and_respects_silence_timeout() {
+        for silence_ms in [1500u64, 3000u64] {
+            let mut vad = VoiceActivityDetector::new(VadConfig {
+                min_threshold: 0.006,
+                min_speech_chunks: 2,
+                no_speech_timeout: Duration::from_secs(8),
+                silence_duration: Duration::from_millis(silence_ms),
+                hard_cap_duration: Duration::ZERO,
+            });
+            let t0 = vad.start_time;
+            let quiet = [0.001_f32; 32];
+            let speech = [0.15_f32; 32];
+
+            // Calibrate 300ms
+            for i in 0..6 {
+                let (_, _, done) = vad.process_chunk_at(&quiet, t0 + Duration::from_millis(i * 60));
+                assert!(done.is_none());
+            }
+            // Start speaking
+            let _ = vad.process_chunk_at(&speech, t0 + Duration::from_millis(400));
+            let (_, sp, done0) = vad.process_chunk_at(&speech, t0 + Duration::from_millis(440));
+            assert!(sp);
+            assert!(done0.is_none());
+
+            // Continue speaking continuously for 180 seconds (3 minutes) -> must never hit HardCapTimeout
+            let mut last_t = t0 + Duration::from_millis(440);
+            for sec in 1..=180u64 {
+                last_t = t0 + Duration::from_secs(sec) + Duration::from_millis(440);
+                let (_, speaking, done) = vad.process_chunk_at(&speech, last_t);
+                assert!(speaking);
+                assert!(done.is_none(), "unlimited VAD must not stop at {}s", sec);
+            }
+
+            // Quiet shorter than silence_ms stays active
+            let (_, _, before) =
+                vad.process_chunk_at(&quiet, last_t + Duration::from_millis(silence_ms - 100));
+            assert!(before.is_none());
+            // Quiet >= silence_ms ends cleanly with SilenceTimeout
+            let (_, _, after) =
+                vad.process_chunk_at(&quiet, last_t + Duration::from_millis(silence_ms + 20));
+            assert_eq!(after, Some(VadFinishReason::SilenceTimeout));
+        }
     }
 }

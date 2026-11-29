@@ -32,17 +32,30 @@ impl ScreenshotWatcher {
             }
 
             let mut known_files: HashSet<PathBuf> = HashSet::new();
+            let mut dir_mtimes: Vec<Option<std::time::SystemTime>> =
+                Vec::with_capacity(watch_dirs.len());
             for dir in &watch_dirs {
+                dir_mtimes.push(dir.metadata().ok().and_then(|m| m.modified().ok()));
                 if let Ok(entries) = std::fs::read_dir(dir) {
                     for entry in entries.flatten() {
                         known_files.insert(entry.path());
                     }
                 }
             }
+            let mut last_full_scan = std::time::Instant::now();
 
             while running.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(700));
-                for dir in &watch_dirs {
+                std::thread::sleep(Duration::from_millis(1200));
+                let periodic_due = last_full_scan.elapsed() >= Duration::from_secs(15);
+                if periodic_due {
+                    last_full_scan = std::time::Instant::now();
+                }
+                for (idx, dir) in watch_dirs.iter().enumerate() {
+                    let cur_mtime = dir.metadata().ok().and_then(|m| m.modified().ok());
+                    if !periodic_due && cur_mtime.is_some() && cur_mtime == dir_mtimes[idx] {
+                        continue;
+                    }
+                    dir_mtimes[idx] = cur_mtime;
                     if let Ok(entries) = std::fs::read_dir(dir) {
                         for entry in entries.flatten() {
                             let path = entry.path();

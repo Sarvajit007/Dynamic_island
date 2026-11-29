@@ -192,8 +192,10 @@ impl WindowWatcher {
         let browsers: HashSet<&'static str> = TUCK_BROWSERS.iter().cloned().collect();
 
         std::thread::spawn(move || {
+            let mut cached_exam_open = false;
+            let mut last_exam_scan = std::time::Instant::now() - Duration::from_secs(10);
             loop {
-                std::thread::sleep(Duration::from_millis(300));
+                std::thread::sleep(Duration::from_millis(450));
 
                 let fg = unsafe { inspect_foreground_detail(hwnd) };
                 if fg.exe == "self" {
@@ -203,7 +205,15 @@ impl WindowWatcher {
                 let settings = store.get_settings();
                 let hide_fullscreen = settings.hide_on_fullscreen;
                 let tuck_browsers = settings.tuck_for_browsers;
-                let exam_open = exam_app_running() || is_exam_app(&fg.exe);
+                let fg_is_exam = is_exam_app(&fg.exe);
+                if fg_is_exam {
+                    cached_exam_open = true;
+                    last_exam_scan = std::time::Instant::now();
+                } else if last_exam_scan.elapsed() >= Duration::from_secs(5) {
+                    cached_exam_open = exam_app_running();
+                    last_exam_scan = std::time::Instant::now();
+                }
+                let exam_open = cached_exam_open || fg_is_exam;
 
                 let hide = hide_fullscreen && fg.fullscreen && !exam_open;
                 if hide {
@@ -212,7 +222,14 @@ impl WindowWatcher {
                     }
                 } else if is_hidden_clone.swap(false, Ordering::Relaxed) {
                     unsafe { ShowWindow(hwnd.0 as HWND, SW_SHOWNOACTIVATE); }
-                    crate::backend::display::sync_zorder_with_myfinder(hwnd);
+                    let _ = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(windows::Win32::Foundation::HWND(hwnd.0 as *mut _)),
+                            crate::events::WM_APP_SYNC_ZORDER,
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(0),
+                        )
+                    };
                 }
 
                 let is_browser = browsers.contains(fg.exe.as_str());

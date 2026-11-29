@@ -154,12 +154,8 @@ impl VoiceManager {
         self.hotkeys.set_escape_captured(true);
 
         let silence_ms = match mode {
-            PttMode::Dictate => 2500,
-            PttMode::Command => 1600,
-        };
-        let hard_cap_s = match mode {
-            PttMode::Dictate => 90,
-            PttMode::Command => 25,
+            PttMode::Dictate => 3000,
+            PttMode::Command => 1500,
         };
 
         let vad_config = VadConfig {
@@ -167,7 +163,8 @@ impl VoiceManager {
             min_speech_chunks: 2,
             no_speech_timeout: std::time::Duration::from_secs(no_speech_secs.max(3)),
             silence_duration: std::time::Duration::from_millis(silence_ms),
-            hard_cap_duration: std::time::Duration::from_secs(hard_cap_s),
+            // Unlimited speaking duration: stop only after silence timeout (1.5s live / 3s dictate) or manual cancel.
+            hard_cap_duration: std::time::Duration::ZERO,
         };
 
         let mut detector = VoiceActivityDetector::new(vad_config);

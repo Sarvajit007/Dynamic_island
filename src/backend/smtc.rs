@@ -382,34 +382,56 @@ impl SmtcWatcher {
             let mut last_sig = String::new();
             let mut art_pending = false;
             let mut art_tries = 0u32;
+            let mut cached_manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
 
             while running.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(1200));
 
-                let info_opt = get_current_session_info();
-                let current_sig = match &info_opt {
-                    Some(v) => format!(
+                if cached_manager.is_none() {
+                    cached_manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                        .ok()
+                        .and_then(|op| op.get().ok());
+                }
+                let Some(manager) = cached_manager.as_ref() else {
+                    continue;
+                };
+
+                // Inspect lightweight metadata first and ONLY decode/read thumbnail bytes
+                // when the track/playback signature actually changes (or while retrying missing art).
+                let meta_opt = read_session_metadata(manager);
+                let current_sig = match &meta_opt {
+                    Some((v, _)) => format!(
                         "{}_{}_{}_{}_{}",
                         v.title, v.artist, v.is_playing, v.source_app_id, v.duration_sec
                     ),
                     None => String::new(),
                 };
-                let has_art = info_opt
-                    .as_ref()
-                    .and_then(|v| v.thumbnail_bytes.as_ref())
-                    .is_some();
 
                 if current_sig != last_sig {
                     last_sig = current_sig;
-                    art_pending = !has_art;
                     art_tries = 0;
+                    let info_opt = meta_opt.map(|(mut info, props)| {
+                        if let Some((b, m, t)) = extract_thumbnail(&props) {
+                            info.thumbnail_bytes = Some(b);
+                            info.thumbnail_mime = Some(m);
+                            info.accent_tint = t;
+                        }
+                        info
+                    });
+                    art_pending = info_opt
+                        .as_ref()
+                        .map(|v| v.thumbnail_bytes.is_none())
+                        .unwrap_or(false);
                     ui.send(UiEvent::SmtcNowPlaying(info_opt));
-                } else if art_pending && art_tries < 15 {
+                } else if art_pending && art_tries < 6 {
                     art_tries += 1;
-                    if has_art {
-                        art_pending = false;
-                        if let Some(v) = info_opt {
-                            ui.send(UiEvent::SmtcNowPlaying(Some(v)));
+                    if let Some((mut info, props)) = meta_opt {
+                        if let Some((b, m, t)) = extract_thumbnail(&props) {
+                            art_pending = false;
+                            info.thumbnail_bytes = Some(b);
+                            info.thumbnail_mime = Some(m);
+                            info.accent_tint = t;
+                            ui.send(UiEvent::SmtcNowPlaying(Some(info)));
                         }
                     }
                 }
@@ -421,36 +443,51 @@ impl SmtcWatcher {
             unsafe {
                 let _ = CoInitializeEx(std::ptr::null_mut(), 0);
             }
+            let mut cached_manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
+            let mut last_sent: Option<(u64, bool, u64)> = None;
+            let mut sleep_ms: u64 = 750;
             while running_pos.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(500));
-                let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-                else {
+                std::thread::sleep(Duration::from_millis(sleep_ms));
+                if cached_manager.is_none() {
+                    cached_manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                        .ok()
+                        .and_then(|op| op.get().ok());
+                }
+                let Some(manager) = cached_manager.as_ref() else {
+                    sleep_ms = 1500;
                     continue;
                 };
-                let Ok(manager) = op.get() else { continue };
                 if let Some((pos_ms, playing, raw_pos_ms, last_updated_ticks, dur_ms)) =
-                    read_position_once(&manager)
+                    read_position_once(manager)
                 {
-                    ui_pos.send(UiEvent::SmtcPosition {
-                        pos_ms,
-                        playing,
-                        raw_pos_ms,
-                        last_updated_ticks,
-                        dur_ms,
-                    });
+                    sleep_ms = if playing { 700 } else { 1500 };
+                    let key = (pos_ms / 250, playing, dur_ms);
+                    if playing || last_sent != Some(key) {
+                        last_sent = Some(key);
+                        ui_pos.send(UiEvent::SmtcPosition {
+                            pos_ms,
+                            playing,
+                            raw_pos_ms,
+                            last_updated_ticks,
+                            dur_ms,
+                        });
+                    }
+                } else {
+                    sleep_ms = 1500;
+                    last_sent = None;
                 }
             }
         });
     }
 }
 
-pub fn get_current_session_info() -> Option<SmtcSessionInfo> {
-    unsafe {
-        let _ = CoInitializeEx(std::ptr::null_mut(), 0);
-    }
-    let manager_op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?;
-    let manager = manager_op.get().ok()?;
-    let session = pick_active_session(&manager)?;
+fn read_session_metadata(
+    manager: &GlobalSystemMediaTransportControlsSessionManager,
+) -> Option<(
+    SmtcSessionInfo,
+    GlobalSystemMediaTransportControlsSessionMediaProperties,
+)> {
+    let session = pick_active_session(manager)?;
 
     let app_id = session
         .SourceAppUserModelId()
@@ -471,24 +508,36 @@ pub fn get_current_session_info() -> Option<SmtcSessionInfo> {
         return None;
     }
 
-    let thumb = extract_thumbnail(&props);
-    let (thumbnail_bytes, thumbnail_mime, accent_tint) = match thumb {
-        Some((b, m, t)) => (Some(b), Some(m), t),
-        None => (None, None, None),
-    };
+    Some((
+        SmtcSessionInfo {
+            source_app_id: app_id,
+            title,
+            artist,
+            album,
+            is_playing,
+            position_sec: position,
+            duration_sec: duration,
+            thumbnail_bytes: None,
+            thumbnail_mime: None,
+            accent_tint: None,
+        },
+        props,
+    ))
+}
 
-    Some(SmtcSessionInfo {
-        source_app_id: app_id,
-        title,
-        artist,
-        album,
-        is_playing,
-        position_sec: position,
-        duration_sec: duration,
-        thumbnail_bytes,
-        thumbnail_mime,
-        accent_tint,
-    })
+pub fn get_current_session_info() -> Option<SmtcSessionInfo> {
+    unsafe {
+        let _ = CoInitializeEx(std::ptr::null_mut(), 0);
+    }
+    let manager_op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?;
+    let manager = manager_op.get().ok()?;
+    let (mut info, props) = read_session_metadata(&manager)?;
+    if let Some((b, m, t)) = extract_thumbnail(&props) {
+        info.thumbnail_bytes = Some(b);
+        info.thumbnail_mime = Some(m);
+        info.accent_tint = t;
+    }
+    Some(info)
 }
 
 pub fn read_position_once(

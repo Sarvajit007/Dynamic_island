@@ -350,27 +350,103 @@ pub fn resolve_configured_providers(
     order_providers_with_cooldowns(candidates, &s.dn_ai_primary_provider, &cooldown_flags)
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|e| e.to_string())
+pub(crate) fn is_local_loopback_url(url: &str) -> bool {
+    let trimmed = url.trim().to_ascii_lowercase();
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]") || rest.starts_with("[::1]")
+}
+
+fn shared_http_client(is_local: bool) -> Result<&'static reqwest::Client, String> {
+    static LOCAL_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    static REMOTE_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+
+    let cell = if is_local {
+        &LOCAL_CLIENT
+    } else {
+        &REMOTE_CLIENT
+    };
+    let res = cell.get_or_init(|| {
+        let mut b = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(if is_local { 8 } else { 12 }))
+            .timeout(Duration::from_secs(90))
+            .pool_idle_timeout(Duration::from_secs(30));
+        if is_local {
+            // Never route localhost / 127.0.0.1 through a Windows system proxy or VPN proxy.
+            b = b.no_proxy();
+        }
+        b.build().map_err(|e| e.to_string())
+    });
+    res.as_ref().map_err(|e| e.clone())
+}
+
+fn error_source_chain(e: &dyn std::error::Error) -> String {
+    let mut parts = vec![e.to_string()];
+    let mut cur = e.source();
+    let mut depth = 0usize;
+    while let Some(src) = cur {
+        if depth >= 4 {
+            break;
+        }
+        let s = src.to_string();
+        if !s.is_empty() && !parts.last().is_some_and(|p| p == &s) {
+            parts.push(s);
+        }
+        cur = src.source();
+        depth += 1;
+    }
+    parts.join(" -> ")
+}
+
+fn describe_transport_error(e: &reqwest::Error, url: &str) -> String {
+    let chain = error_source_chain(e);
+    crate::backend::logfile::append(&format!("[ai] endpoint error url={} detail={}", url, chain));
+    let is_local = is_local_loopback_url(url);
+    if e.is_timeout() {
+        "waktu tunggu habis (timeout) — server AI terlalu lama merespons".to_string()
+    } else if e.is_connect() {
+        if is_local {
+            "koneksi ke router lokal ditolak — pastikan server router/Ollama sedang berjalan".to_string()
+        } else {
+            "gagal terhubung ke server AI — periksa koneksi internet/DNS".to_string()
+        }
+    } else {
+        let low = chain.to_ascii_lowercase();
+        if low.contains("connection closed") || low.contains("incomplete message") || low.contains("reset") {
+            "koneksi terputus sebelum respons selesai (server menutup sambungan)".to_string()
+        } else {
+            format!("tidak bisa menghubungi endpoint ({})", chain)
+        }
+    }
 }
 
 async fn send_with_hiccup_retry(
-    client: &reqwest::Client,
     method: reqwest::Method,
     url: &str,
     api_key: &str,
     body: Option<&Value>,
     allow_retry: bool,
+    timeout_override: Option<Duration>,
 ) -> Result<(u16, String), String> {
     if !is_allowed_router_url(url) {
         return Err("url tidak diizinkan (gunakan http://127.0.0.1, http://localhost, atau https://)".to_string());
     }
+    let client = shared_http_client(is_local_loopback_url(url))?;
     let attempts = if allow_retry { 2 } else { 1 };
     for attempt in 0..attempts {
         let mut req = client.request(method.clone(), url);
+        if let Some(t) = timeout_override {
+            req = req.timeout(t);
+        }
         if !api_key.trim().is_empty() {
             req = req.header("Authorization", format!("Bearer {}", api_key.trim()));
         }
@@ -382,15 +458,24 @@ async fn send_with_hiccup_retry(
         match req.send().await {
             Ok(resp) => {
                 let status = resp.status().as_u16();
-                let text = resp.text().await.unwrap_or_default();
-                return Ok((status, text));
+                match resp.text().await {
+                    Ok(text) => return Ok((status, text)),
+                    Err(e) => {
+                        if attempt + 1 < attempts && !e.is_timeout() {
+                            tokio::time::sleep(Duration::from_millis(700)).await;
+                            continue;
+                        }
+                        return Err(describe_transport_error(&e, url));
+                    }
+                }
             }
             Err(e) => {
-                if attempt + 1 < attempts {
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                // Retry once on transient non-timeout connect/reset hiccups, never double-wait a 90s timeout.
+                if attempt + 1 < attempts && !e.is_timeout() {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
                     continue;
                 }
-                return Err(format!("tidak bisa menghubungi endpoint: {}", e));
+                return Err(describe_transport_error(&e, url));
             }
         }
     }
@@ -409,23 +494,18 @@ async fn probe_all_providers(
             "Belum ada AI provider terkonfigurasi. Isi Gemini API Key, OpenAI Endpoint, atau URL Router dulu.".to_string(),
         );
     }
-    let cl = match http_client() {
-        Ok(c) => c,
-        Err(e) => return (false, Vec::new(), e),
-    };
-
     let mut any_ok = false;
     let mut first_models = Vec::new();
     let mut parts = Vec::with_capacity(providers.len());
 
     for ep in providers {
         match send_with_hiccup_retry(
-            &cl,
             reqwest::Method::GET,
             &ep.models_url,
             &ep.api_key,
             None,
             false,
+            Some(Duration::from_secs(12)),
         )
         .await
         {
@@ -560,7 +640,6 @@ where
     if providers.is_empty() {
         return Err(NO_PROVIDER_MSG.to_string());
     }
-    let cl = http_client()?;
     let allow_retry = providers.len() == 1;
     let mut errors = Vec::new();
 
@@ -568,12 +647,12 @@ where
         let mut used_model = ep.model.clone();
         let body = build_body(&used_model);
         let (mut status, mut resp_text) = match send_with_hiccup_retry(
-            &cl,
             reqwest::Method::POST,
             &ep.chat_url,
             &ep.api_key,
             Some(&body),
             allow_retry,
+            None,
         )
         .await
         {
@@ -600,12 +679,12 @@ where
                 if fb != &used_model {
                     let fb_body = build_body(fb);
                     if let Ok((st2, rt2)) = send_with_hiccup_retry(
-                        &cl,
                         reqwest::Method::POST,
                         &ep.chat_url,
                         &ep.api_key,
                         Some(&fb_body),
                         false,
+                        None,
                     )
                     .await
                     {
@@ -1369,11 +1448,6 @@ pub async fn agent_step(
         return err_res(NO_PROVIDER_MSG.to_string());
     }
 
-    let cl = match http_client() {
-        Ok(c) => c,
-        Err(e) => return err_res(e),
-    };
-
     let build_body = |mdl: &str, msgs: &[Value], with_tools: bool| -> Value {
         if with_tools {
             json!({
@@ -1403,12 +1477,12 @@ pub async fn agent_step(
         let model = ep.model.clone();
         let body = build_body(&model, messages, use_tools);
         let (mut status, mut resp_text) = match send_with_hiccup_retry(
-            &cl,
             reqwest::Method::POST,
             &ep.chat_url,
             &ep.api_key,
             Some(&body),
             allow_retry,
+            None,
         )
         .await
         {
@@ -1440,12 +1514,12 @@ pub async fn agent_step(
             }));
             let no_tool_body = build_body(&model, &fallback_msgs, false);
             if let Ok((st2, rt2)) = send_with_hiccup_retry(
-                &cl,
                 reqwest::Method::POST,
                 &ep.chat_url,
                 &ep.api_key,
                 Some(&no_tool_body),
                 false,
+                None,
             )
             .await
             {
@@ -1464,12 +1538,12 @@ pub async fn agent_step(
                 if fb != &model {
                     let fb_body = build_body(fb, messages, use_tools);
                     if let Ok((st2, rt2)) = send_with_hiccup_retry(
-                        &cl,
                         reqwest::Method::POST,
                         &ep.chat_url,
                         &ep.api_key,
                         Some(&fb_body),
                         false,
+                        None,
                     )
                     .await
                     {
@@ -2595,5 +2669,14 @@ mod tests {
             g_demoted.iter().map(|e| e.kind).collect::<Vec<_>>(),
             vec![AiProviderKind::OpenAi, AiProviderKind::Router, AiProviderKind::Gemini]
         );
+    }
+
+    #[test]
+    fn detects_local_loopback_urls_for_no_proxy_client() {
+        assert!(is_local_loopback_url("http://127.0.0.1:11434/v1/chat/completions"));
+        assert!(is_local_loopback_url("http://localhost:8080/v1/models"));
+        assert!(is_local_loopback_url("http://[::1]:11434/v1/chat/completions"));
+        assert!(!is_local_loopback_url("https://api.openai.com/v1/chat/completions"));
+        assert!(!is_local_loopback_url("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
     }
 }

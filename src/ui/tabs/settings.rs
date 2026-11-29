@@ -237,15 +237,34 @@ pub fn draw_settings(
         sy += 34.0;
     }
 
-    let ver_r = Rect::new(side.x + 4.0, side.bottom() - 24.0, side.w - 12.0, 20.0);
-    let ver_h = hits.register("set_github", ver_r, CursorKind::Pointer, None, input);
+    let ver_r = Rect::new(side.x + 2.0, side.bottom() - 26.0, side.w - 8.0, 22.0);
+    let ver_h = hits.register(
+        "set_github",
+        ver_r,
+        CursorKind::Pointer,
+        Some("Buka repo GitHub SelaBar (github.com/kyyyyraa/SelaBar)".to_string()),
+        input,
+    );
+    if ver_h.hovered {
+        d2d.fill_rounded_rect(ver_r, 7.0, Color::white(0.07));
+    }
+    let ver_col = Color::white(if ver_h.hovered { 0.90 } else { 0.48 });
     d2d.draw_text(
         concat!("SelaBar v", env!("CARGO_PKG_VERSION")),
-        ver_r,
+        Rect::new(ver_r.x + 8.0, ver_r.y, ver_r.w - 24.0, ver_r.h),
         &TextStyle::default()
             .size(10.0)
-            .color(Color::white(if ver_h.hovered { 0.72 } else { 0.34 }))
-            .vcenter(),
+            .medium()
+            .color(ver_col)
+            .vcenter()
+            .ellipsis(),
+    );
+    d2d.draw_icon(
+        IconId::ExternalLink,
+        Rect::new(ver_r.right() - 16.0, ver_r.center_y() - 5.0, 10.0, 10.0),
+        Color::white(if ver_h.hovered { 0.85 } else { 0.36 }),
+        1.7,
+        1.0,
     );
     if ver_h.clicked {
         system::open_url_async(updater::REPO_URL);
@@ -283,8 +302,8 @@ pub fn draw_settings(
 
     match state.section {
         SettingsSection::Notch => {
-            y = group_label(d2d, inner.x, y, w, "Size");
-            draw_card_box(d2d, Rect::new(inner.x, y, w, 40.0));
+            y = group_label(d2d, inner.x, y, w, "Tampilan & Jam");
+            draw_card_box(d2d, Rect::new(inner.x, y, w, 88.0));
             d2d.draw_text(
                 "Ukuran Notch",
                 Rect::new(inner.x + 12.0, y, 130.0, 40.0),
@@ -309,7 +328,38 @@ pub fn draw_settings(
                 patch_str(store, ui, "notchSize", &sz);
                 display::sync_notch_window(ui.get_hwnd(), store);
             }
-            y += 40.0 + 14.0;
+            y += 40.0;
+            d2d.draw_line(
+                inner.x + 12.0,
+                y,
+                inner.x + w - 12.0,
+                y,
+                1.0,
+                Color::white(0.06),
+            );
+            d2d.draw_text(
+                "Format Jam",
+                Rect::new(inner.x + 12.0, y + 6.0, 190.0, 18.0),
+                &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
+            );
+            d2d.draw_text(
+                "24 Jam (21:30) · 12 Jam (9:30 PM)",
+                Rect::new(inner.x + 12.0, y + 25.0, (w - 196.0).max(120.0), 16.0),
+                &TextStyle::default().size(10.0).color(Color::white(0.48)).vcenter().ellipsis(),
+            );
+            if let Some(tf) = draw_segmented(
+                d2d,
+                hits,
+                "set_time_format",
+                Rect::new(inner.x + w - 172.0, y + 11.0, 160.0, 26.0),
+                &[("24h", "24 Jam"), ("12h", "12 Jam")],
+                &settings.time_format,
+                None,
+                input,
+            ) {
+                patch_str(store, ui, "timeFormat", &tf);
+            }
+            y += 48.0 + 14.0;
 
             y = group_label(d2d, inner.x, y, w, "Home cards");
 
@@ -988,7 +1038,7 @@ pub fn draw_settings(
             y = group_label(d2d, inner.x, y, w, "Download Model Suara (Whisper STT)");
             let dl_active = state.whisper_dl_active || voice_mgr.downloader.is_downloading();
             let has_gpu = downloader::has_nvidia_gpu();
-            let has_model = whisper::has_model();
+            let has_model = whisper::has_complete_model();
             let cpu_installed = whisper::has_cpu_cli() && has_model;
             let cuda_installed = whisper::has_cuda_cli() && has_model;
             let dl_msg_h = if !dl_active && !state.whisper_dl_msg.is_empty() {
@@ -1432,23 +1482,37 @@ pub fn draw_settings(
             } else if state.update_checking {
                 "Memeriksa rilis terbaru di GitHub..."
             } else {
-                "Auto-check rilis GitHub aktif setiap startup"
+                "Terhubung ke github.com/kyyyyraa/SelaBar"
             };
-            let text_w = (uw - 102.0).max(120.0);
+            let btns_w = 154.0;
+            let text_w = (uw - btns_w - 8.0).max(110.0);
+            let head_r = Rect::new(ux, y + 6.0, text_w, 20.0);
+            let head_h = hits.register(
+                "set_upd_repo_head",
+                head_r,
+                CursorKind::Pointer,
+                Some("Buka repo GitHub SelaBar (github.com/kyyyyraa/SelaBar)".to_string()),
+                input,
+            );
             d2d.draw_text(
                 &headline,
-                Rect::new(ux, y + 8.0, text_w, 18.0),
+                head_r,
                 &TextStyle::default()
                     .size(11.5)
                     .semibold()
                     .color(if upd_info.is_some() {
                         Color::rgb(110, 231, 183)
+                    } else if head_h.hovered {
+                        Color::rgb(147, 197, 253)
                     } else {
                         Color::white(0.92)
                     })
                     .vcenter()
                     .ellipsis(),
             );
+            if head_h.clicked {
+                system::open_url_async(updater::REPO_URL);
+            }
             d2d.draw_text(
                 subline,
                 Rect::new(ux, y + 27.0, text_w, 16.0),
@@ -1458,6 +1522,18 @@ pub fn draw_settings(
                     .vcenter()
                     .ellipsis(),
             );
+            if draw_pill_btn(
+                d2d,
+                hits,
+                "set_upd_repo_btn",
+                Rect::new(ux + uw - 154.0, y + 14.0, 56.0, 24.0),
+                "Repo",
+                false,
+                None,
+                input,
+            ) {
+                system::open_url_async(updater::REPO_URL);
+            }
             let chk_label = if state.update_checking {
                 "Mengecek..."
             } else {

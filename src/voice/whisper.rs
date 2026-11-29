@@ -38,10 +38,19 @@ pub fn runtime_roots() -> Vec<PathBuf> {
         for var in ["APPDATA", "LOCALAPPDATA"] {
             if let Ok(base) = std::env::var(var) {
                 if !base.trim().is_empty() {
-                    push_uniq(&mut roots, PathBuf::from(base).join(app_folder));
+                    push_uniq(&mut roots, PathBuf::from(&base).join(app_folder));
+                    if var == "LOCALAPPDATA" {
+                        push_uniq(
+                            &mut roots,
+                            PathBuf::from(&base).join("Programs").join(app_folder),
+                        );
+                    }
                 }
             }
         }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        push_uniq(&mut roots, cwd);
     }
     #[cfg(debug_assertions)]
     {
@@ -50,17 +59,54 @@ pub fn runtime_roots() -> Vec<PathBuf> {
     roots
 }
 
+fn non_empty_file(p: &std::path::Path) -> bool {
+    std::fs::metadata(p).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+}
+
 fn cli_path_in_roots(roots: &[PathBuf], folder: &str) -> Option<PathBuf> {
     for root in roots {
-        let dir = root.join(folder);
-        for name in ["whisper-cli.exe", "main.exe"] {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p);
+        let base = if folder.is_empty() {
+            root.clone()
+        } else {
+            root.join(folder)
+        };
+        for sub in ["", "Release", "bin", "build\\bin\\Release"] {
+            let dir = if sub.is_empty() {
+                base.clone()
+            } else {
+                base.join(sub)
+            };
+            for name in ["whisper-cli.exe", "main.exe"] {
+                let p = dir.join(name);
+                if non_empty_file(&p) {
+                    return Some(p);
+                }
             }
         }
     }
     None
+}
+
+fn scan_ggml_bin_in_dir(dir: &std::path::Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut best: Option<(u64, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let low = fname.to_ascii_lowercase();
+        if low.starts_with("ggml-") && low.ends_with(".bin") && !low.ends_with(".part") {
+            if best.as_ref().map_or(true, |(sz, _)| meta.len() > *sz) {
+                best = Some((meta.len(), path));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 fn model_path_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
@@ -72,11 +118,26 @@ fn model_path_in_roots(roots: &[PathBuf]) -> Option<PathBuf> {
             root.join("desknotch-models").join("ggml-small-q5_1.bin"),
             root.join("models").join("ggml-base.bin"),
             root.join("desknotch-models").join("ggml-base.bin"),
+            root.join("models").join("ggml-base-q5_1.bin"),
+            root.join("models").join("ggml-medium.bin"),
+            root.join("models").join("ggml-tiny.bin"),
             root.join("whisper-cuda").join("ggml-small.bin"),
             root.join("whisper-cpu").join("ggml-small.bin"),
+            root.join("whisper-cuda").join("ggml-small-q5_1.bin"),
+            root.join("whisper-cpu").join("ggml-small-q5_1.bin"),
         ] {
-            if cand.is_file() {
+            if non_empty_file(&cand) {
                 return Some(cand);
+            }
+        }
+        for dir_name in ["models", "desknotch-models", "whisper-cuda", "whisper-cpu", "whisper", ""] {
+            let dir = if dir_name.is_empty() {
+                root.clone()
+            } else {
+                root.join(dir_name)
+            };
+            if let Some(found) = scan_ggml_bin_in_dir(&dir) {
+                return Some(found);
             }
         }
     }
@@ -103,13 +164,59 @@ pub fn has_model() -> bool {
     model_path().is_some()
 }
 
+/// Checks whether a non-truncated Whisper model file (>= 20 MB) is present on disk.
+pub fn has_complete_model() -> bool {
+    const MIN_COMPLETE_MODEL_BYTES: u64 = 20 * 1024 * 1024;
+    model_path()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.is_file() && m.len() >= MIN_COMPLETE_MODEL_BYTES)
+        .unwrap_or(false)
+}
+
 pub fn cli_path() -> Option<PathBuf> {
     let roots = runtime_roots();
-    cli_path_in_roots(&roots, "whisper-cuda").or_else(|| cli_path_in_roots(&roots, "whisper-cpu"))
+    cli_path_in_roots(&roots, "whisper-cuda")
+        .or_else(|| cli_path_in_roots(&roots, "whisper-cpu"))
+        .or_else(|| cli_path_in_roots(&roots, "whisper"))
+        .or_else(|| cli_path_in_roots(&roots, ""))
 }
 
 pub fn model_path() -> Option<PathBuf> {
     model_path_in_roots(&runtime_roots())
+}
+
+/// Verifies that a downloaded `whisper-cli.exe` can actually launch on this machine
+/// (catches missing CUDA/VC++ DLL errors such as `0xC0000135` immediately after download).
+pub fn verify_cli_runnable(cli: &std::path::Path) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(cli);
+    if let Some(dir) = cli.parent() {
+        cmd.current_dir(dir);
+        let cur_path = std::env::var("PATH").unwrap_or_default();
+        let dir_s = dir.to_string_lossy();
+        let next_path = if cur_path.is_empty() {
+            dir_s.to_string()
+        } else {
+            format!("{};{}", dir_s, cur_path)
+        };
+        cmd.env("PATH", next_path);
+    }
+    cmd.arg("--help");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    match cmd.output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let code = out.status.code().unwrap_or(-1);
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if code as u32 == 0xC000_0135 {
+                Err("DLL runtime tidak lengkap (kode 0xC0000135 — pasang Microsoft Visual C++ Redistributable x64 atau gunakan mode CPU)".to_string())
+            } else if err.is_empty() {
+                Err(format!("whisper-cli tidak bisa dijalankan (kode exit {})", code))
+            } else {
+                Err(format!("whisper-cli error (kode {}): {}", code, err))
+            }
+        }
+        Err(e) => Err(format!("gagal menjalankan whisper-cli: {}", e)),
+    }
 }
 
 pub fn active_backend_label() -> Option<String> {
@@ -212,10 +319,22 @@ pub fn transcribe_samples_sync(samples: &[f32], lang: &str) -> Result<(String, u
     std::fs::write(&tmp, f32_to_wav(samples)).map_err(|e| format!("wav write: {}", e))?;
 
     let mut out = run_whisper_cli(&cli, &model, lang, &tmp, false);
-    if let Ok(ref o) = out {
-        if !o.status.success() {
-            // Automatic CPU fallback (-ng) if CUDA driver/VRAM fails
-            out = run_whisper_cli(&cli, &model, lang, &tmp, true);
+    let mut succeeded = out.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    if !succeeded {
+        // Automatic CPU fallback (-ng) if CUDA driver/VRAM fails
+        out = run_whisper_cli(&cli, &model, lang, &tmp, true);
+        succeeded = out.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    }
+    if !succeeded {
+        // If CUDA binary itself failed to start (e.g. missing CUDA 12.4 DLLs), try CPU binary if present.
+        if let Some(cpu_cli) = cpu_cli_path() {
+            if cpu_cli != cli {
+                crate::backend::logfile::append(&format!(
+                    "[whisper] fallback dari {:?} ke CPU binary {:?}",
+                    cli, cpu_cli
+                ));
+                out = run_whisper_cli(&cpu_cli, &model, lang, &tmp, true);
+            }
         }
     }
     let _ = std::fs::remove_file(&tmp);
@@ -223,10 +342,21 @@ pub fn transcribe_samples_sync(samples: &[f32], lang: &str) -> Result<(String, u
     match out {
         Ok(o) => {
             if !o.status.success() {
+                let code = o.status.code();
                 let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                crate::backend::logfile::append(&format!(
+                    "[whisper] cli={:?} model={:?} exit={:?} stderr={}",
+                    cli, model, code, err
+                ));
+                if code.map(|c| c as u32) == Some(0xC000_0135) {
+                    return Err(
+                        "Runtime Whisper kekurangan DLL sistem (0xC0000135). Coba unduh ulang mode CPU di Settings -> Voice atau pasang Visual C++ Redistributable x64."
+                            .to_string(),
+                    );
+                }
                 return Err(format!(
                     "whisper-cli exit {:?}: {}",
-                    o.status.code(),
+                    code,
                     if err.is_empty() { "gagal" } else { &err }
                 ));
             }
@@ -485,6 +615,31 @@ mod tests {
         assert_eq!(
             resolved_model.file_name().and_then(|s| s.to_str()),
             Some("ggml-small-q5_1.bin")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolves_nested_release_cli_and_any_ggml_model_file() {
+        let base = std::env::temp_dir().join(format!("selabar-whisper-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("whisper-cpu").join("Release")).unwrap();
+        std::fs::create_dir_all(base.join("models")).unwrap();
+        std::fs::write(
+            base.join("whisper-cpu").join("Release").join("whisper-cli.exe"),
+            b"stub",
+        )
+        .unwrap();
+        std::fs::write(base.join("models").join("ggml-custom-q8_0.bin"), b"stub").unwrap();
+
+        let roots = vec![base.clone()];
+        let cli = cli_path_in_roots(&roots, "whisper-cpu").expect("nested Release cli should resolve");
+        assert!(cli.ends_with("whisper-cli.exe"));
+        let model = model_path_in_roots(&roots).expect("generic ggml-*.bin should resolve");
+        assert_eq!(
+            model.file_name().and_then(|s| s.to_str()),
+            Some("ggml-custom-q8_0.bin")
         );
 
         let _ = std::fs::remove_dir_all(&base);

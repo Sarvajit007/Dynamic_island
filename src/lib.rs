@@ -8,7 +8,6 @@ pub mod ui;
 use crate::backend::approval_gate::ApprovalGate;
 use crate::backend::click_through::ClickThroughManager;
 use crate::backend::clipboard::ClipboardWatcher;
-use crate::backend::display;
 use crate::backend::drop_target;
 use crate::backend::notif::NotificationWatcher;
 use crate::backend::ocr::WinRtOcr;
@@ -147,7 +146,16 @@ pub fn run() {
     ScreenshotWatcher::new().start(svc.ui.clone());
     ClipboardWatcher::new().start(svc.ui.clone());
     SmtcWatcher::new().start(svc.ui.clone());
-    std::thread::spawn(system::ensure_app_registration);
+    let initial_start_on_boot = svc.store.get_settings().start_on_boot;
+    std::thread::spawn(move || {
+        system::ensure_app_registration();
+        if let Err(e) = system::set_start_on_boot(initial_start_on_boot) {
+            crate::backend::logfile::append(&format!(
+                "[startup] sync start_on_boot={} gagal: {}",
+                initial_start_on_boot, e
+            ));
+        }
+    });
 
     // Initial async hydration (active SMTC track)
     {
@@ -190,12 +198,12 @@ pub fn run() {
                     }
                 }
                 ticks = ticks.wrapping_add(1);
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(2500));
             }
         });
     }
 
-    // 800ms Windows real-time privacy (CoreAudio + MediaFoundation + ConsentStore) & VoIP call poller
+    // 1.1s Windows real-time privacy (CoreAudio + MediaFoundation + throttled ConsentStore) & VoIP call poller
     {
         let u = svc.ui.clone();
         std::thread::spawn(move || {
@@ -228,7 +236,7 @@ pub fn run() {
                         last_call_key.clear();
                     }
                 }));
-                std::thread::sleep(Duration::from_millis(800));
+                std::thread::sleep(Duration::from_millis(1100));
             }
         });
     }
@@ -272,13 +280,19 @@ pub fn run() {
             ww_ready.start_polling(hwnd, st_ready, ui_ready);
 
             std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(Duration::from_millis(500));
                 if !hwnd.is_valid() {
                     break;
                 }
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    display::sync_zorder_with_myfinder(hwnd);
-                }));
+                unsafe {
+                    let raw = windows::Win32::Foundation::HWND(hwnd.0 as *mut _);
+                    let _ = PostMessageW(
+                        Some(raw),
+                        crate::events::WM_APP_SYNC_ZORDER,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
             });
         },
     );

@@ -4,15 +4,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+    MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
 
 const MONITORINFOF_PRIMARY: u32 = 1;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SetWindowPos,
-    GWL_EXSTYLE, GW_HWNDPREV, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING,
-    SWP_NOSIZE, SWP_NOZORDER, WS_EX_TOPMOST,
+    GWL_EXSTYLE, GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, WS_EX_TOPMOST,
 };
 
 #[link(name = "dwmapi")]
@@ -237,62 +238,126 @@ unsafe fn is_window_uncloaked_visible(hwnd: windows::Win32::Foundation::HWND) ->
     hr != 0 || cloaked == 0
 }
 
+pub fn monitor_top_for_hwnd(hwnd: HwndHandle) -> Option<i32> {
+    if !hwnd.is_valid() {
+        return None;
+    }
+    unsafe {
+        let raw_hwnd = windows::Win32::Foundation::HWND(hwnd.0 as *mut _);
+        let hmon = MonitorFromWindow(raw_hwnd, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_invalid() {
+            return None;
+        }
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            Some(mi.rcMonitor.top)
+        } else {
+            None
+        }
+    }
+}
+
+unsafe fn scan_zorder_above(
+    notch_hwnd: windows::Win32::Foundation::HWND,
+    nr: RECT,
+    has_nr: bool,
+    mon_top: i32,
+) -> (bool, bool) {
+    let nr_cx = if has_nr { (nr.left + nr.right) / 2 } else { 0 };
+    let mut competitor_above = false;
+    let mut shell_flyout_above = false;
+    let mut cur = GetWindow(notch_hwnd, GW_HWNDPREV).ok();
+    let mut steps = 0usize;
+    while let Some(prev) = cur {
+        if prev.0.is_null() || steps >= 240 {
+            break;
+        }
+        steps += 1;
+        if IsWindowVisible(prev).as_bool() {
+            let mut r = RECT::default();
+            let has_r =
+                GetWindowRect(prev, &mut r).is_ok() && r.right > r.left && r.bottom > r.top;
+            let rw = if has_r { r.right - r.left } else { 0 };
+            let rh = if has_r { r.bottom - r.top } else { 0 };
+            let top_ref = if has_nr { nr.top.min(mon_top) } else { mon_top };
+            let overlaps_top = has_r
+                && r.top <= top_ref + 64
+                && r.bottom > top_ref
+                && rh <= 180
+                && (!has_nr || (r.right > nr_cx - 280 && r.left < nr_cx + 280));
+            let maybe_shell_overlay = has_r && rw >= 200 && rh >= 200;
+
+            if overlaps_top || maybe_shell_overlay {
+                if is_window_uncloaked_visible(prev) {
+                    let mut cbuf = [0u16; 128];
+                    let clen = GetClassNameW(prev, &mut cbuf);
+                    let cname = if clen > 0 {
+                        String::from_utf16_lossy(&cbuf[..clen as usize])
+                    } else {
+                        String::new()
+                    };
+                    if maybe_shell_overlay
+                        && matches!(cname.as_str(), "MultitaskingViewFrame" | "ScreenClippingHost")
+                    {
+                        shell_flyout_above = true;
+                    }
+                    let clow = cname.to_ascii_lowercase();
+                    let is_dock_bar = clow.starts_with("mydock")
+                        || clow.starts_with("myfinder")
+                        || clow.contains("finderbar")
+                        || clow.contains("mydock");
+                    if is_dock_bar || overlaps_top {
+                        competitor_above = true;
+                        break;
+                    }
+                }
+            }
+        }
+        cur = GetWindow(prev, GW_HWNDPREV).ok();
+    }
+    (competitor_above, shell_flyout_above)
+}
+
 pub fn sync_zorder_with_myfinder(hwnd: HwndHandle) {
     if !hwnd.is_valid() {
         return;
     }
     unsafe {
         let notch_hwnd = windows::Win32::Foundation::HWND(hwnd.0 as *mut _);
+        if !IsWindowVisible(notch_hwnd).as_bool() {
+            return;
+        }
         let ex = GetWindowLongPtrW(notch_hwnd, GWL_EXSTYLE);
         let has_topmost = (ex & (WS_EX_TOPMOST.0 as isize)) != 0;
 
         let mut nr = RECT::default();
         let has_nr = GetWindowRect(notch_hwnd, &mut nr).is_ok();
-        let nr_cx = if has_nr { (nr.left + nr.right) / 2 } else { 0 };
+        let mon_top = monitor_top_for_hwnd(hwnd).unwrap_or(if has_nr { nr.top } else { 0 });
+        let y_drifted = has_nr && nr.top != mon_top;
 
-        let mut competitor_above = false;
-        let mut shell_flyout_above = false;
-        let mut cur = GetWindow(notch_hwnd, GW_HWNDPREV).ok();
-        let mut steps = 0usize;
-        while let Some(prev) = cur {
-            if prev.0.is_null() || steps >= 160 {
-                break;
-            }
-            steps += 1;
-            if is_window_uncloaked_visible(prev) {
-                let mut r = RECT::default();
-                let has_r = GetWindowRect(prev, &mut r).is_ok()
-                    && r.right > r.left
-                    && r.bottom > r.top;
-                let mut cbuf = [0u16; 128];
-                let clen = GetClassNameW(prev, &mut cbuf);
-                let cname = if clen > 0 {
-                    String::from_utf16_lossy(&cbuf[..clen as usize])
-                } else {
-                    String::new()
-                };
-                if matches!(cname.as_str(), "MultitaskingViewFrame" | "ScreenClippingHost") {
-                    shell_flyout_above = true;
-                }
-                let clow = cname.to_ascii_lowercase();
-                let overlaps_top = has_nr
-                    && has_r
-                    && r.top <= nr.top + 48
-                    && r.bottom > nr.top
-                    && (r.bottom - r.top) <= 140
-                    && r.right > nr_cx - 240
-                    && r.left < nr_cx + 240;
-                if clow.starts_with("mydock") || clow.starts_with("myfinder") || overlaps_top {
-                    competitor_above = true;
-                    break;
+        let (competitor_above, shell_flyout_above) = scan_zorder_above(notch_hwnd, nr, has_nr, mon_top);
+
+        if (y_drifted || !has_topmost || competitor_above) && !shell_flyout_above {
+            let flags = if y_drifted {
+                SWP_NOSIZE | SWP_NOACTIVATE
+            } else {
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+            };
+            let _ = SetWindowPos(notch_hwnd, Some(HWND_TOPMOST), nr.left, mon_top, 0, 0, flags);
+
+            // If a rival topmost bar (e.g. MyDockFinder) stayed above us after a normal
+            // HWND_TOPMOST call, perform a silent NOTOPMOST -> TOPMOST band re-insert.
+            if competitor_above {
+                let (still_above, _) = scan_zorder_above(notch_hwnd, nr, has_nr, mon_top);
+                if still_above {
+                    let nudge = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW;
+                    let _ = SetWindowPos(notch_hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, nudge);
+                    let _ = SetWindowPos(notch_hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, nudge);
                 }
             }
-            cur = GetWindow(prev, GW_HWNDPREV).ok();
-        }
-
-        if (!has_topmost || competitor_above) && !shell_flyout_above {
-            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING;
-            let _ = SetWindowPos(notch_hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
         }
     }
 }

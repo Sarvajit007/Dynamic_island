@@ -132,6 +132,7 @@ pub struct NotchApp {
     idle_since_ms: Option<u64>,
     idle_trimmed: bool,
     pending_cache_trim: bool,
+    last_clock_minute: i64,
     last_sec_wall_ms: u64,
     last_now_ms: u64,
     last_interaction_ms: u64,
@@ -248,6 +249,7 @@ impl NotchApp {
             idle_since_ms: None,
             idle_trimmed: false,
             pending_cache_trim: false,
+            last_clock_minute: -1,
             last_sec_wall_ms: 0,
             last_now_ms: 0,
             last_interaction_ms: 0,
@@ -603,11 +605,9 @@ impl NotchApp {
                     let link = system::detect_meeting_link(&ev.note)
                         .or_else(|| system::detect_meeting_link(&ev.title));
                     let t_lbl = if ev.time.trim().is_empty() {
-                        chrono::DateTime::from_timestamp_millis(ev_at_ms)
-                            .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                            .unwrap_or_default()
+                        crate::state::format_epoch_time(ev_at_ms, self.settings.is_24h())
                     } else {
-                        ev.time.clone()
+                        crate::state::format_hhmm_str(&ev.time, self.settings.is_24h())
                     };
                     self.popup = PopupState::AgentCalendarAlert {
                         event_id: ev_key,
@@ -670,14 +670,23 @@ pub(crate) fn due_calendar_agent_milestone(
 }
 
 impl UiApp for NotchApp {
-    fn on_event(&mut self, ev: UiEvent) {
+    fn on_event(&mut self, ev: UiEvent) -> bool {
         let now_ms = self.last_now_ms;
+        let mut needs_redraw = true;
         match ev {
             UiEvent::StoreChanged { key, value } => self.reload_store_key(&key, &value),
 
             UiEvent::CursorMoved { x, y } => {
                 self.pointer_x = x as f32;
                 self.pointer_y = y as f32;
+                let near_closed = !self.is_open
+                    && !self.popup.is_active()
+                    && self.pointer_y <= 44.0
+                    && self.pointer_y >= -4.0;
+                needs_redraw = self.is_open
+                    || self.popup.is_active()
+                    || self.close_after_ms.is_some()
+                    || near_closed;
             }
 
             UiEvent::NotchTucked(tucked) => {
@@ -897,6 +906,8 @@ impl UiApp for NotchApp {
                 last_updated_ticks,
                 dur_ms,
             } => {
+                let prev_idx = self.lyrics.cur_idx;
+                let prev_playing = self.media.as_ref().map(|m| m.is_playing).unwrap_or(false);
                 self.lyrics.on_position_tick(
                     pos_ms,
                     playing,
@@ -907,6 +918,11 @@ impl UiApp for NotchApp {
                 if let Some(m) = self.media.as_ref() {
                     self.lyrics.update_active_index(&m.artist, &m.title);
                 }
+                let lyric_changed = self.lyrics.cur_idx != prev_idx;
+                let music_visible = self.is_open
+                    && !self.popup.is_active()
+                    && matches!(self.active_tab, ActiveTab::Music | ActiveTab::Glance);
+                needs_redraw = music_visible || lyric_changed || playing != prev_playing;
             }
 
             UiEvent::LrcLoaded(res) => {
@@ -965,7 +981,7 @@ impl UiApp for NotchApp {
                     self.popup = PopupState::WhisperSetup {
                         expires_at_ms: now_ms + 15_000,
                     };
-                    return;
+                    return true;
                 }
                 let svc = self.svc.clone();
                 let is_live = matches!(mode, PttMode::Command);
@@ -978,7 +994,7 @@ impl UiApp for NotchApp {
                     rms: [0.0; 5],
                     steps: Vec::new(),
                     live: is_live,
-                    expires_at_ms: now_ms + 90_000,
+                    expires_at_ms: 0,
                 };
             }
             UiEvent::HotkeyPttAbort { mode } => {
@@ -988,7 +1004,7 @@ impl UiApp for NotchApp {
                         self.settings_state.hotkey_err.clear();
                         self.hits.focused_input = None;
                         self.svc.voice.hotkeys.set_paused(false);
-                        return;
+                        return true;
                     }
                     self.voice_live = false;
                     self.svc.voice.cancel_all_voice();
@@ -1084,7 +1100,7 @@ impl UiApp for NotchApp {
 
             UiEvent::VoiceState { gen, status, text, steps } => {
                 if gen != 0 && gen != self.svc.voice.current_generation() {
-                    return;
+                    return false;
                 }
                 let (prev_rms, prev_transcript) = if let PopupState::Voice {
                     rms,
@@ -1123,31 +1139,44 @@ impl UiApp for NotchApp {
                     } else {
                         prev_transcript
                     };
-                    let done_ttl = executor::voice_done_display_ms(
-                        &text,
-                        self.settings.dn_voice_enabled,
-                    );
+                    let done_ttl = if text.trim().eq_ignore_ascii_case("Sampai jumpa.") {
+                        2_800
+                    } else {
+                        executor::voice_done_display_ms(
+                            &text,
+                            self.settings.dn_voice_enabled,
+                        )
+                    };
+                    let next_steps = match steps {
+                        Some(s) => s,
+                        None if is_listen_or_transcribe => Vec::new(),
+                        None if is_thinking && !text.trim().is_empty() => Vec::new(),
+                        None => {
+                            if let PopupState::Voice { steps: prev_steps, .. } = &self.popup {
+                                prev_steps.clone()
+                            } else {
+                                Vec::new()
+                            }
+                        }
+                    };
                     self.popup = PopupState::Voice {
                         status: status.clone(),
                         text,
                         transcript: next_transcript,
                         rms: prev_rms,
-                        steps: steps.unwrap_or_default(),
+                        steps: next_steps,
                         live: self.voice_live,
-                        expires_at_ms: now_ms
-                            + if is_terminal {
-                                if self.voice_live {
+                        expires_at_ms: if is_terminal {
+                            now_ms
+                                + if self.voice_live {
                                     done_ttl + 2_000
                                 } else {
                                     done_ttl
                                 }
-                            } else if self.voice_live {
-                                90_000
-                            } else if is_listen_or_transcribe {
-                                120_000
-                            } else {
-                                45_000
-                            },
+                        } else {
+                            // Never auto-dismiss while listening, transcribing, thinking, executing, or speaking.
+                            0
+                        },
                     };
                 }
             }
@@ -1198,12 +1227,21 @@ impl UiApp for NotchApp {
                 self.settings_state.whisper_dl_active = false;
                 self.settings_state.whisper_dl_stage.clear();
                 self.settings_state.whisper_dl_pct = if ok { 1.0 } else { 0.0 };
-                self.settings_state.whisper_dl_msg = msg;
+                self.settings_state.whisper_dl_msg = msg.clone();
                 if ok {
+                    if matches!(self.popup, PopupState::WhisperSetup { .. }) {
+                        self.popup = PopupState::None;
+                    }
                     let mut m = Map::new();
                     m.insert("dnSttEnabled".to_string(), Value::Bool(true));
                     self.svc.store.patch_settings(Some(&self.svc.ui), m);
                 }
+                crate::backend::logfile::append(&format!(
+                    "[whisper-dl] done ok={} available={} msg={}",
+                    ok,
+                    crate::voice::whisper::is_available(),
+                    msg
+                ));
             }
 
             UiEvent::AskResponse {
@@ -1318,8 +1356,20 @@ impl UiApp for NotchApp {
                 }
             }
 
-            UiEvent::BatteryUpdated(b) => self.battery = b,
-            UiEvent::LiveUsageUpdated(u) => self.live_usage = u,
+            UiEvent::BatteryUpdated(b) => {
+                let changed = (self.battery.level - b.level).abs() >= 0.005
+                    || self.battery.charging != b.charging
+                    || self.battery.supported != b.supported;
+                self.battery = b;
+                needs_redraw = changed;
+            }
+            UiEvent::LiveUsageUpdated(u) => {
+                self.live_usage = u;
+                needs_redraw = self.is_open
+                    && !self.popup.is_active()
+                    && self.active_tab == ActiveTab::Glance
+                    && self.settings.show_status;
+            }
             UiEvent::PhotoPicked(val) => {
                 self.custom_photo = val.clone();
                 self.svc.store.set(Some(&self.svc.ui), "photo", Value::String(val));
@@ -1332,7 +1382,9 @@ impl UiApp for NotchApp {
                     *status_msg = msg;
                 }
             }
-            UiEvent::SetClickThrough(_) => {}
+            UiEvent::SetClickThrough(_) => {
+                needs_redraw = false;
+            }
             UiEvent::HotkeyFinishPtt => {
                 if self.svc.voice.is_recording() {
                     self.svc.voice.finish_recording();
@@ -1474,7 +1526,93 @@ impl UiApp for NotchApp {
                     }
                 }
             }
+            UiEvent::OutsideClick => {
+                let mut changed = false;
+                if self.hits.focused_input.take().is_some() {
+                    changed = true;
+                }
+                if self.settings_state.recording_hotkey.take().is_some() {
+                    self.settings_state.hotkey_err.clear();
+                    self.svc.voice.hotkeys.set_paused(false);
+                    changed = true;
+                }
+                if self.settings_state.voice_dropdown_open {
+                    self.settings_state.voice_dropdown_open = false;
+                    changed = true;
+                }
+                if self.home_state.time_picker_open {
+                    self.home_state.time_picker_open = false;
+                    changed = true;
+                }
+                if self.is_open && !self.pinned && !self.popup.is_active() && !self.files_drag_over {
+                    self.is_open = false;
+                    self.close_after_ms = None;
+                    changed = true;
+                }
+                needs_redraw = changed;
+            }
             UiEvent::WindowBoundsResynced | UiEvent::RequestRedraw => {}
+        }
+        needs_redraw
+    }
+
+    fn on_idle_tick(&mut self, now_ms: u64) -> bool {
+        self.last_now_ms = now_ms;
+        let had_popup = self.popup.is_active();
+        let had_moment = self.hardware_moment.is_some();
+        let had_call = self.active_call.is_some();
+        let had_focus_sec = self.focus_remaining_sec;
+
+        if now_ms.saturating_sub(self.last_sec_wall_ms) >= 1000 {
+            self.last_sec_wall_ms = now_ms;
+            self.tick_1s(now_ms);
+        }
+
+        if let Some(m) = &self.hardware_moment {
+            if now_ms >= m.expires_at_ms {
+                self.hardware_moment = None;
+            }
+        }
+        if self.popup.is_expired(now_ms) {
+            self.popup = PopupState::None;
+        }
+        self.flush_pending_approval(now_ms);
+
+        let cur_min = chrono::Local::now().timestamp() / 60;
+        let minute_changed = cur_min != self.last_clock_minute;
+
+        let fully_idle = !self.is_open
+            && !self.popup.is_active()
+            && !self.voice_live
+            && !self.svc.voice.is_recording()
+            && !self.svc.voice.is_speaking()
+            && !self.convo_thinking;
+        let trim_due = if fully_idle {
+            let idle_start = *self.idle_since_ms.get_or_insert(now_ms);
+            !self.idle_trimmed && now_ms.saturating_sub(idle_start) >= 10_000
+        } else {
+            false
+        };
+
+        minute_changed
+            || trim_due
+            || self.popup.is_active() != had_popup
+            || self.hardware_moment.is_some() != had_moment
+            || self.active_call.is_some() != had_call
+            || (self.focus_running && self.focus_remaining_sec != had_focus_sec)
+            || self.close_after_ms.is_some()
+            || !self.pending_approvals.is_empty()
+    }
+
+    fn predicted_dirty_bottom(&self, canvas_h: f32) -> f32 {
+        if !self.is_open
+            && !self.popup.is_active()
+            && self.sp_h.pos <= 34.0
+            && self.sp_h.vel.abs() < 0.5
+        {
+            64.0_f32.min(canvas_h)
+        } else {
+            canvas_h
         }
     }
 
@@ -1607,6 +1745,7 @@ impl UiApp for NotchApp {
             battery_charging: self.battery.charging,
             hardware_moment: self.hardware_moment.as_ref(),
             moment_now_ms: input.now_ms,
+            is_24h: self.settings.is_24h(),
         };
 
         // Target geometry dimensions
@@ -2123,6 +2262,7 @@ impl UiApp for NotchApp {
                         d2d,
                         &mut self.hits,
                         notch_rect,
+                        self.settings.is_24h(),
                         &self.calendar_events,
                         &self.reminders,
                         &mut self.cal_state,
@@ -2258,7 +2398,7 @@ impl UiApp for NotchApp {
                 if near_shell || near_picker {
                     self.close_after_ms = None;
                 } else {
-                    let deadline = *self.close_after_ms.get_or_insert(input.now_ms + 700);
+                    let deadline = *self.close_after_ms.get_or_insert(input.now_ms + 450);
                     if input.now_ms >= deadline {
                         self.is_open = false;
                         self.close_after_ms = None;
@@ -2306,30 +2446,49 @@ impl UiApp for NotchApp {
             self.idle_trimmed = false;
         }
 
-        let any_active_anim = spring_anim
-            || shown_open
-            || (self.music_glow_alpha > 0.004 && self.music_glow_alpha < 0.996)
-            || self.hardware_moment.is_some()
-            || (self.is_open && self.focus_running)
-            || (self.is_open
-                && self.active_tab == ActiveTab::Files
-                && self.files_state.search_anim > 0.01
-                && self.files_state.search_anim < 0.99)
-            || (has_song && self.media.as_ref().map(|m| m.is_playing).unwrap_or(false))
-            || self.close_after_ms.is_some()
-            || self.hits.any_switch_animating();
+        self.last_clock_minute = chrono::Local::now().timestamp() / 60;
 
         let ask_active_anim = matches!(
             self.popup,
             PopupState::Ask { loading: true, .. } | PopupState::Ask { harness_running: true, .. }
         );
+        // Keep full 60 FPS (16ms) whenever the notch is open or a popup/spring/interaction is active
+        // so tab transitions, card drawers, Reminder bell/springs, clock pulse, and particles stay fluid.
+        let fast_anim = shown_open
+            || spring_anim
+            || (self.music_glow_alpha - target_music_glow).abs() > 0.004
+            || self.hardware_moment.is_some()
+            || self.hits.any_switch_animating()
+            || self.convo_thinking
+            || self.voice_live
+            || self.svc.voice.is_recording()
+            || self.svc.voice.is_speaking()
+            || ask_active_anim
+            || self.close_after_ms.is_some();
+
+        // Optimize frame cadence ONLY when closed & idle/passive (e.g. during livestream):
+        // - 55ms (~18 FPS) + 64 DIP top-strip dirty upload for closed equalizer / call / focus
+        // - 1000ms + on_idle_tick full D2D skip (0% UI CPU) when completely idle
+        let closed_passive_anim =
+            !shown_open && (is_playing_song || self.active_call.is_some() || self.focus_running);
+
+        let frame_interval_ms = if fast_anim {
+            16
+        } else if closed_passive_anim {
+            55
+        } else {
+            1000
+        };
+
         FrameDirectives {
             cursor: self.hits.active_cursor(),
             wants_focus,
             capture_escape: want_escape,
             interactive_bounds: self.hits.shell_rects().to_vec(),
             hide_in_screenshots: self.settings.hide_in_screenshots || is_glass,
-            is_animating: any_active_anim || ask_active_anim,
+            is_open: self.is_open,
+            is_animating: fast_anim || closed_passive_anim,
+            frame_interval_ms,
             target_display_id: self.settings.selected_display_id.clone(),
             request_redraw: self.convo_thinking || self.voice_live || ask_active_anim,
         }

@@ -12,7 +12,7 @@ use crate::ui::widgets::{
     draw_frost_card, draw_icon_btn, draw_pill_btn, CursorKind, HitRegistry, ScrollState,
     TextInputState, TextInputStyle, UiInput,
 };
-use chrono::{DateTime, Datelike, Duration as ChronoDur, Local, NaiveDate, TimeZone, Timelike, Weekday};
+use chrono::{Datelike, Duration as ChronoDur, Local, NaiveDate, TimeZone, Timelike, Weekday};
 use serde_json::{Map, Value};
 use std::f32::consts::PI;
 
@@ -297,7 +297,7 @@ pub fn draw_glance(
                 );
             }
             HomeCardKind::FallbackClock(_) => {
-                draw_fallback_clock_card(d2d, hits, rect, input, &mut act);
+                draw_fallback_clock_card(d2d, hits, rect, settings.is_24h(), input, &mut act);
             }
         }
         x += cw + 10.0;
@@ -736,7 +736,7 @@ fn draw_companion_card(
             }
         }
     } else {
-        // Default "time" mode: Greeting + Tauri-style animated 12h clock + Indonesian date + optional Upcoming calendar event
+        // Default "time" mode: Greeting + animated 24h/12h clock + Indonesian date + optional Upcoming calendar event
         let now = Local::now();
         let hr24 = now.hour();
         let greet = indonesian_greeting(hr24);
@@ -746,13 +746,17 @@ fn draw_companion_card(
             &TextStyle::default().size(11.0).medium().color(Color::white(0.54)),
         );
 
-        let hr12 = match hr24 % 12 {
-            0 => 12,
-            h => h,
+        let is_24h = settings.is_24h();
+        let (hr_s, meridiem): (String, Option<&'static str>) = if is_24h {
+            (format!("{:02}", hr24), None)
+        } else {
+            let hr12 = match hr24 % 12 {
+                0 => 12,
+                h => h,
+            };
+            (format!("{}", hr12), Some(if hr24 < 12 { "AM" } else { "PM" }))
         };
-        let hr_s = format!("{}", hr12);
         let min_s = format!("{:02}", now.minute());
-        let meridiem = if hr24 < 12 { "AM" } else { "PM" };
 
         if state.clock_last_hr.is_empty() {
             state.clock_last_hr = hr_s.clone();
@@ -825,16 +829,18 @@ fn draw_companion_card(
         draw_flip_part(d2d, cx, min_w, &min_s, &state.clock_prev_min, state.clock_min_anim);
         cx += min_w + 5.0;
 
-        let mer_w = (rx + rw - cx).max(24.0);
-        d2d.draw_text(
-            meridiem,
-            Rect::new(cx, clk_y + 13.0, mer_w, 18.0),
-            &TextStyle::default()
-                .size(11.0)
-                .semibold()
-                .color(Color::white(0.46))
-                .nowrap(),
-        );
+        if let Some(mer) = meridiem {
+            let mer_w = (rx + rw - cx).max(24.0);
+            d2d.draw_text(
+                mer,
+                Rect::new(cx, clk_y + 13.0, mer_w, 18.0),
+                &TextStyle::default()
+                    .size(11.0)
+                    .semibold()
+                    .color(Color::white(0.46))
+                    .nowrap(),
+            );
+        }
 
         let date_full = format_tanggal_id(now.date_naive());
         let date_st = TextStyle::default().size(10.5).medium().color(Color::white(0.50)).ellipsis();
@@ -856,8 +862,9 @@ fn draw_companion_card(
                 input,
             );
             d2d.fill_circle(up_r.x + 3.0, up_r.center_y(), 2.5, Color::rgb(251, 191, 36));
+            let ev_time = crate::state::format_hhmm_str(&ev.time, is_24h);
             d2d.draw_text(
-                &format!("{} {} · {}", format_event_compact_day(ev), ev.time, ev.title),
+                &format!("{} {} · {}", format_event_compact_day(ev), ev_time, ev.title),
                 Rect::new(up_r.x + 10.0, up_r.y, (up_r.w - 10.0).max(20.0), up_r.h),
                 &TextStyle::default()
                     .size(10.5)
@@ -1348,6 +1355,7 @@ fn draw_fallback_clock_card(
     d2d: &mut D2dEngine,
     hits: &mut HitRegistry,
     rect: Rect,
+    is_24h: bool,
     input: &UiInput,
     act: &mut HomeAction,
 ) {
@@ -1357,16 +1365,17 @@ fn draw_fallback_clock_card(
         act.switch_tab = Some(ActiveTab::Settings);
     }
     let now = Local::now();
-    let t = now.format("%H:%M").to_string();
+    let t = crate::state::format_time_local(&now, is_24h);
     d2d.draw_text(
         &t,
-        Rect::new(rect.x + 12.0, rect.y + 32.0, rect.w - 24.0, 38.0),
+        Rect::new(rect.x + 10.0, rect.y + 32.0, rect.w - 20.0, 38.0),
         &TextStyle::default()
-            .size(28.0)
+            .size(if is_24h { 28.0 } else { 22.0 })
             .bold()
             .color(Color::white(0.95))
             .center()
-            .vcenter(),
+            .vcenter()
+            .nowrap(),
     );
     let d = format_tanggal_id(now.date_naive());
     d2d.draw_text(
@@ -1380,14 +1389,8 @@ fn draw_fallback_clock_card(
     );
 }
 
-fn format_time_12h(epoch_ms: i64) -> String {
-    if let Some(dt) = DateTime::from_timestamp_millis(epoch_ms) {
-        let local = dt.with_timezone(&Local);
-        let raw = local.format("%I:%M %p").to_string();
-        raw.strip_prefix('0').unwrap_or(&raw).to_string()
-    } else {
-        String::new()
-    }
+fn format_time_pref(epoch_ms: i64, is_24h: bool) -> String {
+    crate::state::format_epoch_time(epoch_ms, is_24h)
 }
 
 fn format_rem_countdown(at_ms: i64, now_ms: i64) -> String {
@@ -1902,7 +1905,7 @@ pub fn draw_desk(
                             }),
                     );
                     d2d.draw_text(
-                        &format_time_12h(first.at),
+                        &format_time_pref(first.at, settings.is_24h()),
                         Rect::new(cx, left.y + 66.0, 128.0, 28.0),
                         &TextStyle::default()
                             .size(21.0)
@@ -2016,9 +2019,9 @@ pub fn draw_desk(
                                 && list_area.contains(input.mouse_x, input.mouse_y)
                                 && rr.contains(input.mouse_x, input.mouse_y);
                             let t_lbl = if rem.at <= now_ms {
-                                format!("Now · {}", format_time_12h(rem.at))
+                                format!("Now · {}", format_time_pref(rem.at, settings.is_24h()))
                             } else {
-                                format_time_12h(rem.at)
+                                format_time_pref(rem.at, settings.is_24h())
                             };
                             d2d.draw_text(
                                 &t_lbl,

@@ -372,6 +372,8 @@ pub fn popup_target_size(
         PopupState::Voice {
             status,
             text,
+            transcript,
+            steps,
             live,
             ..
         } => {
@@ -381,13 +383,32 @@ pub fn popup_target_size(
                 } else {
                     (340.0, 68.0)
                 }
-            } else if is_voice_done(status) || is_voice_error(status) {
-                let st = TextStyle::default().size(12.5).semibold().line_height(17.0);
-                let (_, th) = d2d.measure_text(text, 312.0, &st);
-                let h = (50.0 + th.min(68.0)).clamp(76.0, 128.0);
-                (430.0, h)
             } else {
-                (430.0, 76.0)
+                let done = is_voice_done(status);
+                let err = is_voice_error(status);
+                let speaking = status.eq_ignore_ascii_case("speaking")
+                    || status.eq_ignore_ascii_case("Berbicara");
+                let has_quote = !transcript.trim().is_empty();
+                let last_step = steps
+                    .iter()
+                    .rfind(|s| !s.label.trim().is_empty());
+                let has_cmd = last_step.is_some();
+                let cmd_running = last_step
+                    .map(|s| matches!(s.state, StepProgress::Active))
+                    .unwrap_or(false);
+                let quote_h = if has_quote { 19.0 } else { 0.0 };
+                let cmd_h = if has_cmd { 28.0 } else { 0.0 };
+
+                if done || err || (speaking && !text.trim().is_empty()) {
+                    let st = TextStyle::default().size(12.5).semibold().line_height(17.0);
+                    let (_, th) = d2d.measure_text(text, 332.0, &st);
+                    let h = (30.0 + quote_h + cmd_h + th.min(72.0)).clamp(76.0, 168.0);
+                    (456.0, h)
+                } else {
+                    let think_h = if cmd_running { 0.0 } else { 26.0 };
+                    let h = (26.0 + quote_h + cmd_h + think_h).clamp(70.0, 114.0);
+                    (456.0, h)
+                }
             }
         }
         PopupState::WhisperSetup { .. } => (420.0, 96.0),
@@ -1201,6 +1222,9 @@ pub fn draw_popup(
 
                 let lx = comp_r.right() + 10.0;
                 let lw = (stop_r.x - lx - 12.0).max(120.0);
+                let waiting_approval = status.to_lowercase().contains("izin");
+
+                // Top quote strictly holds the user's spoken transcript (never raw PowerShell commands).
                 let top_quote = if !transcript.trim().is_empty() {
                     format!("“{}”", transcript.trim())
                 } else if transcribing {
@@ -1209,54 +1233,121 @@ pub fn draw_popup(
                     } else {
                         "Voice AI".to_string()
                     }
-                } else if !text.trim().is_empty() && !speaking && !done && !err {
-                    format!("“{}”", text.trim())
-                } else if *live {
-                    "LIVE".to_string()
                 } else {
                     String::new()
                 };
 
-                let active_step = steps
+                let last_step = steps
                     .iter()
-                    .rfind(|s| matches!(s.state, StepProgress::Active))
-                    .or_else(|| steps.iter().rfind(|s| matches!(s.state, StepProgress::Done)));
-                let headline = if done || err {
-                    if text.trim().is_empty() {
-                        status.clone()
-                    } else {
-                        text.clone()
-                    }
-                } else if let Some(stp) = active_step {
-                    stp.label.clone()
-                } else if transcribing {
-                    "Transcribing...".to_string()
-                } else if speaking {
-                    "Speaking...".to_string()
+                    .rfind(|s| !s.label.trim().is_empty());
+                let cmd_running = last_step
+                    .map(|s| matches!(s.state, StepProgress::Active))
+                    .unwrap_or(false);
+                let show_body = done || err || (speaking && !text.trim().is_empty());
+
+                // Calculate vertical centering for compact non-body states
+                let mut cur_y = if show_body {
+                    notch_rect.y + 12.0
                 } else {
-                    "Thinking...".to_string()
+                    let quote_h = if top_quote.is_empty() { 0.0 } else { 19.0 };
+                    let cmd_h = if last_step.is_some() { 26.0 } else { 0.0 };
+                    let think_h = if cmd_running { 0.0 } else { 24.0 };
+                    let gap = if last_step.is_some() && !cmd_running { 4.0 } else { 0.0 };
+                    let total_h = quote_h + cmd_h + gap + think_h;
+                    (notch_rect.center_y() - total_h * 0.5).max(notch_rect.y + 11.0)
                 };
 
-                if (done || err) && !headline.is_empty() {
-                    let body_y = if !top_quote.is_empty() {
-                        d2d.draw_text(
-                            &top_quote,
-                            Rect::new(lx, notch_rect.y + 12.0, lw, 16.0),
-                            &TextStyle::default()
-                                .size(11.0)
-                                .color(Color::white(0.45))
-                                .vcenter()
-                                .ellipsis(),
-                        );
-                        notch_rect.y + 30.0
+                if !top_quote.is_empty() {
+                    d2d.draw_text(
+                        &top_quote,
+                        Rect::new(lx, cur_y, lw, 16.0),
+                        &TextStyle::default()
+                            .size(11.0)
+                            .color(Color::white(0.45))
+                            .vcenter()
+                            .ellipsis(),
+                    );
+                    cur_y += 19.0;
+                }
+
+                // Chat AI-style `$ command` pill with amber spinning box or ✓ Done / × Gagal
+                if let Some(stp) = last_step {
+                    let pr = Rect::new(lx, cur_y, lw, 24.0);
+                    d2d.fill_rounded_rect(pr, 8.0, Color::rgb(20, 20, 24));
+                    d2d.stroke_rounded_rect(pr, 8.0, 1.0, Color::white(0.09));
+                    let is_act = matches!(stp.state, StepProgress::Active);
+                    let status_w = if is_act { 28.0 } else { 66.0 };
+                    d2d.draw_text(
+                        &format!("$ {}", stp.label),
+                        Rect::new(pr.x + 8.0, pr.y, (pr.w - status_w - 14.0).max(40.0), pr.h),
+                        &TextStyle::default()
+                            .size(10.5)
+                            .mono()
+                            .color(Color::white(0.86))
+                            .vcenter()
+                            .ellipsis(),
+                    );
+                    match stp.state {
+                        StepProgress::Active => {
+                            d2d.draw_spinning_box(
+                                pr.right() - 15.0,
+                                pr.center_y(),
+                                8.5,
+                                input.now_ms,
+                                Color::rgb(251, 191, 36),
+                            );
+                        }
+                        StepProgress::Done => {
+                            d2d.draw_text(
+                                "✓ Done",
+                                Rect::new(pr.right() - status_w - 6.0, pr.y, status_w, pr.h),
+                                &TextStyle::default()
+                                    .size(10.0)
+                                    .semibold()
+                                    .color(Color::rgb(52, 211, 153))
+                                    .right()
+                                    .vcenter(),
+                            );
+                        }
+                        StepProgress::Failed => {
+                            d2d.draw_text(
+                                "× Gagal",
+                                Rect::new(pr.right() - status_w - 6.0, pr.y, status_w, pr.h),
+                                &TextStyle::default()
+                                    .size(10.0)
+                                    .semibold()
+                                    .color(Color::rgb(248, 113, 113))
+                                    .right()
+                                    .vcenter(),
+                            );
+                        }
+                        StepProgress::Pending => {
+                            d2d.draw_text(
+                                "Menunggu",
+                                Rect::new(pr.right() - status_w - 6.0, pr.y, status_w, pr.h),
+                                &TextStyle::default()
+                                    .size(10.0)
+                                    .semibold()
+                                    .color(Color::rgb(251, 191, 36))
+                                    .right()
+                                    .vcenter(),
+                            );
+                        }
+                    }
+                    cur_y += 28.0;
+                }
+
+                if show_body {
+                    let body_txt = if text.trim().is_empty() {
+                        status.as_str()
                     } else {
-                        notch_rect.y + 14.0
+                        text.as_str()
                     };
                     let body_r = Rect::new(
                         lx,
-                        body_y,
+                        cur_y,
                         lw,
-                        (notch_rect.bottom() - 12.0 - body_y).max(20.0),
+                        (notch_rect.bottom() - 12.0 - cur_y).max(20.0),
                     );
                     let st = TextStyle::default()
                         .size(12.5)
@@ -1267,12 +1358,12 @@ pub fn draw_popup(
                             Color::white(0.94)
                         })
                         .line_height(17.0);
-                    let (_, ch) = d2d.measure_text(&headline, body_r.w - 4.0, &st);
+                    let (_, ch) = d2d.measure_text(body_txt, body_r.w - 4.0, &st);
                     state.voice_scroll.update_bounds(body_r.h, ch + 2.0, input);
                     state.voice_scroll.handle_wheel(body_r, false, input);
                     d2d.push_clip_rect(body_r);
                     d2d.draw_text(
-                        &headline,
+                        body_txt,
                         Rect::new(
                             body_r.x,
                             body_r.y - state.voice_scroll.offset,
@@ -1283,56 +1374,33 @@ pub fn draw_popup(
                     );
                     d2d.pop_clip_rect();
                     state.voice_scroll.draw_v_bar(d2d, body_r, input);
-                } else if !top_quote.is_empty() {
-                    let stack_y = (notch_rect.center_y() - 20.0).max(notch_rect.y + 12.0);
-                    d2d.draw_text(
-                        &top_quote,
-                        Rect::new(lx, stack_y, lw, 16.0),
-                        &TextStyle::default()
-                            .size(11.0)
-                            .color(Color::white(0.44))
-                            .vcenter()
-                            .ellipsis(),
-                    );
-                    d2d.draw_text(
-                        &headline,
-                        Rect::new(lx, stack_y + 18.0, lw, 22.0),
-                        &TextStyle::default()
-                            .size(13.0)
-                            .semibold()
-                            .color(if err {
-                                Color::rgb(255, 110, 90)
-                            } else {
-                                Color::white(0.95)
-                            })
-                            .vcenter()
-                            .ellipsis(),
-                    );
-                } else {
-                    let show_loader = !done && !err && (transcribing || !speaking);
-                    let tx = if show_loader {
-                        d2d.draw_spinning_box(
-                            lx + 8.0,
-                            notch_rect.center_y(),
-                            11.5,
-                            input.now_ms,
-                            accent,
-                        );
-                        lx + 24.0
+                } else if !cmd_running {
+                    // Chat AI-style Thinking / Transcribing pill with amber spinning box
+                    let (lbl, pill_w) = if transcribing {
+                        ("Transcribing...", 128.0_f32)
+                    } else if waiting_approval {
+                        ("Menunggu izin...", 138.0_f32)
+                    } else if speaking {
+                        ("Speaking...", 112.0_f32)
                     } else {
-                        lx
+                        ("Thinking", 98.0_f32)
                     };
+                    let tb = Rect::new(lx, cur_y, pill_w.min(lw), 24.0);
+                    d2d.fill_rounded_rect(tb, 8.0, Color::rgb(20, 20, 24));
+                    d2d.stroke_rounded_rect(tb, 8.0, 1.0, Color::white(0.09));
+                    d2d.draw_spinning_box(
+                        tb.x + 14.0,
+                        tb.center_y(),
+                        8.5,
+                        input.now_ms,
+                        if speaking { accent } else { Color::rgb(251, 191, 36) },
+                    );
                     d2d.draw_text(
-                        &headline,
-                        Rect::new(tx, notch_rect.y + 8.0, (lx + lw - tx).max(60.0), notch_rect.h - 16.0),
+                        lbl,
+                        Rect::new(tb.x + 26.0, tb.y, (tb.w - 32.0).max(40.0), tb.h),
                         &TextStyle::default()
-                            .size(13.5)
-                            .semibold()
-                            .color(if err {
-                                Color::rgb(255, 110, 90)
-                            } else {
-                                Color::white(0.95)
-                            })
+                            .size(10.5)
+                            .color(Color::white(0.72))
                             .vcenter()
                             .ellipsis(),
                     );
@@ -1887,16 +1955,18 @@ pub fn draw_popup(
             let tx = comp_r.right() + 14.0;
             let tw = (area.right() - tx).max(120.0);
             let time_label = {
-                use chrono::{DateTime, Local};
-                if *at_ms > 0 {
-                    DateTime::from_timestamp_millis(*at_ms)
-                        .map(|dt| dt.with_timezone(&Local).format("%l:%M %p").to_string())
+                use chrono::Local;
+                let is_24h = settings.is_24h();
+                let from_at = if *at_ms > 0 {
+                    crate::state::format_epoch_time(*at_ms, is_24h)
                 } else {
-                    None
+                    String::new()
+                };
+                if from_at.is_empty() {
+                    crate::state::format_time_local(&Local::now(), is_24h)
+                } else {
+                    from_at
                 }
-                .unwrap_or_else(|| Local::now().format("%l:%M %p").to_string())
-                .trim()
-                .to_string()
             };
             d2d.draw_text(
                 &format!("REMINDER · {}", time_label),

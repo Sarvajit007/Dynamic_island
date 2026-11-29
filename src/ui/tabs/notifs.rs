@@ -64,7 +64,7 @@ fn monogram_color(name: &str) -> Color {
     palette[h % palette.len()]
 }
 
-fn fmt_time(ms: i64) -> String {
+fn fmt_time(ms: i64, is_24h: bool) -> String {
     let diff_s = ((now_unix_ms() - ms) / 1000).max(0);
     if diff_s < 60 {
         return "baru".to_string();
@@ -76,7 +76,7 @@ fn fmt_time(ms: i64) -> String {
         let local = dt.with_timezone(&Local);
         let today = Local::now().date_naive();
         if local.date_naive() == today {
-            local.format("%H:%M").to_string()
+            crate::state::format_time_local(&local, is_24h)
         } else if (today - local.date_naive()).num_days() == 1 {
             "Kemarin".to_string()
         } else {
@@ -236,7 +236,7 @@ pub fn draw_notifs(
             let right_reserve = 96.0;
             let tx = av_r.right() + 9.0;
             let tw = (row_top.right() - tx - right_reserve).max(72.0);
-            let time_s = fmt_time(n.at);
+            let time_s = fmt_time(n.at, settings.is_24h());
             let title_line = if n.title.is_empty() { app_disp } else { &n.title };
             let title_show = if time_s.is_empty() {
                 title_line.to_string()

@@ -13,6 +13,9 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::Ole::{
+    SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
@@ -37,8 +40,32 @@ struct CachedRef {
     cx: i32,
     cy: i32,
     name: String,
+    ct: i32,
+    runtime_id: Vec<i32>,
     is_browser: bool,
     scroll_gen: u64,
+}
+
+unsafe fn read_runtime_id(el: &IUIAutomationElement) -> Vec<i32> {
+    let Ok(psa) = el.GetRuntimeId() else {
+        return Vec::new();
+    };
+    if psa.is_null() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let (Ok(lb), Ok(ub)) = (SafeArrayGetLBound(psa, 1), SafeArrayGetUBound(psa, 1)) {
+        if ub >= lb && (ub - lb) < 64 {
+            for idx in lb..=ub {
+                let mut val: i32 = 0;
+                if SafeArrayGetElement(psa, &idx, &mut val as *mut i32 as *mut _).is_ok() {
+                    out.push(val);
+                }
+            }
+        }
+    }
+    let _ = SafeArrayDestroy(psa);
+    out
 }
 
 static REF_CACHE: OnceLock<Mutex<HashMap<String, CachedRef>>> = OnceLock::new();
@@ -340,11 +367,13 @@ unsafe fn build_or_control_type_condition(
 }
 
 struct CollectedUiItem {
+    ct: i32,
     role: String,
     name: String,
     state_tag: String,
     cx: i32,
     cy: i32,
+    runtime_id: Vec<i32>,
     el: IUIAutomationElement,
 }
 
@@ -488,17 +517,17 @@ fn collect_elements_single_pass(
             };
             let bw = br.right - br.left;
             let bh = br.bottom - br.top;
-            if bw < 6
-                || bh < 6
-                || br.right <= bounds.left
-                || br.left >= bounds.right
-                || br.bottom <= bounds.top
-                || br.top >= bounds.bottom
-            {
+            let vis_left = br.left.max(bounds.left);
+            let vis_right = br.right.min(bounds.right);
+            let vis_top = br.top.max(bounds.top);
+            let vis_bottom = br.bottom.min(bounds.bottom);
+            let vis_w = vis_right - vis_left;
+            let vis_h = vis_bottom - vis_top;
+            if bw < 6 || bh < 6 || vis_w < 6 || vis_h < (if is_text { 6 } else { 10 }) {
                 return false;
             }
-            let cx = ((br.left + br.right) / 2).clamp(bounds.left + 2, bounds.right - 2);
-            let cy = ((br.top + br.bottom) / 2).clamp(bounds.top + 2, bounds.bottom - 2);
+            let cx = ((vis_left + vis_right) / 2).clamp(bounds.left + 2, bounds.right - 2);
+            let cy = ((vis_top + vis_bottom) / 2).clamp(bounds.top + 2, bounds.bottom - 2);
             let key = (cx / 4, cy / 4, is_text, name_low);
             if seen.insert(key) {
                 let short_name: String = name_clean.chars().take(160).collect();
@@ -507,12 +536,19 @@ fn collect_elements_single_pass(
                 } else {
                     read_state_and_value(&el, ct)
                 };
+                let runtime_id = if is_text {
+                    Vec::new()
+                } else {
+                    read_runtime_id(&el)
+                };
                 let item = CollectedUiItem {
+                    ct,
                     role: role.to_string(),
                     name: short_name,
                     state_tag,
                     cx,
                     cy,
+                    runtime_id,
                     el,
                 };
                 if is_text {
@@ -555,9 +591,25 @@ fn collect_elements_single_pass(
         }
     }
 
-    interactive.sort_by_key(|it| (it.cy / 14, it.cx));
+    // Drop redundant clickable Group wrappers that sit on the same row as a concrete form control.
+    let concrete_rows: Vec<(i32, String)> = interactive
+        .iter()
+        .filter(|it| matches!(it.role.as_str(), "Radio" | "CheckBox" | "Edit" | "ComboBox" | "Button"))
+        .map(|it| (it.cy, it.name.to_lowercase()))
+        .collect();
+    interactive.retain(|it| {
+        if it.role != "Group" {
+            return true;
+        }
+        let low = it.name.to_lowercase();
+        !concrete_rows
+            .iter()
+            .any(|(cy, nm)| (*cy - it.cy).abs() <= 14 && (*nm == low || low.contains(nm.as_str())))
+    });
+
+    interactive.sort_by_key(|it| (it.cy / 8, it.cx));
     interactive.truncate(max_interactive);
-    texts.sort_by_key(|it| (it.cy / 14, it.cx));
+    texts.sort_by_key(|it| (it.cy / 8, it.cx));
     texts.truncate(max_text * 2);
 
     // Filter out Text nodes that duplicate an interactive label on the exact same visual row.
@@ -772,6 +824,8 @@ fn browser_snapshot_blocking(
                         cx: it.cx,
                         cy: it.cy,
                         name: it.name.clone(),
+                        ct: it.ct,
+                        runtime_id: it.runtime_id,
                         is_browser: true,
                         scroll_gen: gen,
                     },
@@ -794,8 +848,8 @@ fn browser_snapshot_blocking(
             }
             // Interleave Text + @bN strictly top-to-bottom, left-to-right so prompts sit right above their inputs.
             merged.sort_by_key(|entry| match entry {
-                LineKind::Text { cy, cx, .. } => (cy / 14, *cx, 0u8),
-                LineKind::Interactive { cy, cx, .. } => (cy / 14, *cx, 1u8),
+                LineKind::Text { cy, cx, .. } => (cy / 8, *cx, 0u8),
+                LineKind::Interactive { cy, cx, .. } => (cy / 8, *cx, 1u8),
             });
 
             store_refs("@b", cache_entries);
@@ -955,6 +1009,168 @@ fn append_snapshot_if_requested(
     Ok(msg)
 }
 
+unsafe fn element_matches_ref(el: &IUIAutomationElement, cref: &CachedRef) -> bool {
+    if !cref.runtime_id.is_empty() {
+        let rid = read_runtime_id(el);
+        if !rid.is_empty() && rid == cref.runtime_id {
+            return true;
+        }
+    }
+    if cref.ct != 0 {
+        if let Ok(ct) = el.CurrentControlType() {
+            if ct.0 == cref.ct {
+                if let Ok(nm) = el.CurrentName() {
+                    let s = nm.to_string();
+                    if !s.is_empty() && s.eq_ignore_ascii_case(&cref.name) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Verifies whether `(cref.cx, cref.cy)` still hits the exact cached UIA control.
+/// If a prior click/focus shifted the page (common in Google Forms/quizzes), locates
+/// the exact control by `RuntimeId` (or nearest matching `(ct, name)`), scrolls it cleanly
+/// into view, and returns its live center coordinates + element handle.
+unsafe fn resolve_live_browser_ref(
+    uia: &IUIAutomation,
+    search_root: &IUIAutomationElement,
+    bounds: RECT,
+    cref: &CachedRef,
+) -> (i32, i32, Option<IUIAutomationElement>) {
+    // 1. Fast path (< 2ms): check ElementFromPoint + parent walker for exact match
+    if let Ok(hit) = uia.ElementFromPoint(POINT { x: cref.cx, y: cref.cy }) {
+        if element_matches_ref(&hit, cref) {
+            return (cref.cx, cref.cy, Some(hit));
+        }
+        if let Ok(walker) = uia.ControlViewWalker() {
+            let mut cur = hit;
+            for _ in 0..3 {
+                let Ok(parent) = walker.GetParentElement(&cur) else {
+                    break;
+                };
+                if element_matches_ref(&parent, cref) {
+                    return (cref.cx, cref.cy, Some(parent));
+                }
+                cur = parent;
+            }
+        }
+    }
+
+    // 2. Shift-recovery path: find exact RuntimeId (or nearest exact name with same ControlType)
+    if cref.ct != 0 {
+        let v = make_uia_i4(cref.ct);
+        if let Ok(cond) = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &v) {
+            if let Ok(arr) = search_root.FindAll(TreeScope_Descendants, &cond) {
+                let count = arr.Length().unwrap_or(0).min(600);
+                let mut best_name_match: Option<(i32, IUIAutomationElement)> = None;
+                let text_cond = uia
+                    .CreatePropertyCondition(
+                        UIA_ControlTypePropertyId,
+                        &make_uia_i4(UIA_TextControlTypeId.0),
+                    )
+                    .ok();
+                for i in 0..count {
+                    let Ok(el) = arr.GetElement(i) else { continue };
+                    if !cref.runtime_id.is_empty() {
+                        let rid = read_runtime_id(&el);
+                        if !rid.is_empty() && rid == cref.runtime_id {
+                            if let Some((fx, fy)) = scroll_element_into_view_and_center(&el, bounds) {
+                                return (fx, fy, Some(el));
+                            }
+                            return (cref.cx, cref.cy, Some(el));
+                        }
+                    }
+                    let nm = extract_uia_label(&el, cref.ct, text_cond.as_ref());
+                    if !nm.is_empty() && nm.eq_ignore_ascii_case(&cref.name) {
+                        if let Ok(br) = el.CurrentBoundingRectangle() {
+                            let cy = (br.top + br.bottom) / 2;
+                            let dist = (cy - cref.cy).abs();
+                            if best_name_match.as_ref().map_or(true, |(d, _)| dist < *d) {
+                                best_name_match = Some((dist, el));
+                            }
+                        }
+                    }
+                }
+                if let Some((_, el)) = best_name_match {
+                    if let Some((fx, fy)) = scroll_element_into_view_and_center(&el, bounds) {
+                        return (fx, fy, Some(el));
+                    }
+                    return (cref.cx, cref.cy, Some(el));
+                }
+            }
+        }
+    }
+
+    (cref.cx, cref.cy, None)
+}
+
+unsafe fn execute_verified_browser_ref(
+    uia: &IUIAutomation,
+    search_root: &IUIAutomationElement,
+    bounds: RECT,
+    cref: &CachedRef,
+    is_type: bool,
+    txt: &str,
+    clear: bool,
+    enter_after: bool,
+) -> String {
+    let (fx, fy, el_opt) = resolve_live_browser_ref(uia, search_root, bounds, cref);
+    if is_type {
+        if let Some(ref el) = el_opt {
+            let _ = el.SetFocus();
+        }
+        direct_click_in_window(cref.hwnd, fx, fy);
+        perform_type_after_focus(txt, clear, enter_after);
+        return format!("Isi \"{}\"", cref.name);
+    }
+
+    let is_selectable = matches!(
+        cref.ct,
+        x if x == UIA_RadioButtonControlTypeId.0 || x == UIA_CheckBoxControlTypeId.0
+    );
+
+    direct_click_in_window(cref.hwnd, fx, fy);
+    std::thread::sleep(Duration::from_millis(if is_selectable { 55 } else { 35 }));
+
+    if is_selectable {
+        if let Some(ref el) = el_opt {
+            let mut st = read_state_and_value(el, cref.ct);
+            if st != "[checked]" {
+                // Retry via native UIA SelectionItem / Toggle pattern if browser absorbed the focus click
+                let mut retried = false;
+                if cref.ct == UIA_RadioButtonControlTypeId.0 {
+                    if let Ok(sel) = el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                        UIA_SelectionItemPatternId,
+                    ) {
+                        if sel.Select().is_ok() {
+                            retried = true;
+                        }
+                    }
+                } else if let Ok(tog) =
+                    el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                {
+                    if tog.Toggle().is_ok() {
+                        retried = true;
+                    }
+                }
+                if retried {
+                    std::thread::sleep(Duration::from_millis(45));
+                    st = read_state_and_value(el, cref.ct);
+                }
+            }
+            if !st.is_empty() {
+                return format!("Klik \"{}\" {}", cref.name, st);
+            }
+        }
+    }
+
+    format!("Klik \"{}\"", cref.name)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn browser_act(
     action: String,
@@ -981,124 +1197,180 @@ pub async fn browser_act(
                 return Err("Tidak ada jendela browser yang terbuka.".to_string());
             };
             let hwnd = bw.hwnd;
-            let _ = ensure_window_restored_and_rect(hwnd);
-            win::focus_hwnd(hwnd);
-            std::thread::sleep(Duration::from_millis(55));
 
-            let mut results: Vec<String> = Vec::new();
-            let mut batch_scrolled = false;
-            let expected_gen = current_scroll_gen();
+            let summary_res = std::thread::spawn(move || unsafe {
+                let mut wr = ensure_window_restored_and_rect(hwnd);
+                win::focus_hwnd(hwnd);
+                std::thread::sleep(Duration::from_millis(55));
+                let _ = GetWindowRect(HWND(hwnd as *mut _), &mut wr);
 
-            for (i, item) in steps.into_iter().take(15).enumerate() {
-                let sub_act = item
-                    .get("action")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("click")
-                    .trim()
-                    .to_lowercase();
-                let sub_tgt = item
-                    .get("target")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                let sub_txt = item
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let sub_key = item
-                    .get("key")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                let sub_clear = item.get("clear").and_then(|v| v.as_bool()).unwrap_or(false);
-                let sub_amount = item
-                    .get("amount")
-                    .and_then(|v| v.as_i64())
-                    .map(|n| n as i32);
-
-                match sub_act.as_str() {
-                    "scroll" => {
-                        let dir = sub_tgt
-                            .as_deref()
-                            .or(sub_key.as_deref())
-                            .unwrap_or("down");
-                        match perform_browser_scroll_blocking(hwnd, dir, sub_amount) {
-                            Ok(m) => {
-                                batch_scrolled = true;
-                                results.push(format!("{}. {}", i + 1, m));
-                            }
-                            Err(e) => {
-                                results.push(format!("{}. Gagal scroll: {}", i + 1, e));
-                                break;
-                            }
-                        }
-                    }
-                    "key" => {
-                        if let Some(k) = sub_key.as_deref().or(sub_tgt.as_deref()) {
-                            let _ = win::send_keys(k);
-                            std::thread::sleep(Duration::from_millis(35));
-                            results.push(format!("{}. Tombol {}", i + 1, k));
-                        }
-                    }
-                    "click" | "type" => {
-                        let Some(ref tid) = sub_tgt else {
-                            results.push(format!("{}. Dilewati (target kosong)", i + 1));
-                            continue;
+                let init_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+                let res = (|| -> Result<(String, bool), String> {
+                    let uia_opt = CoCreateInstance::<_, IUIAutomation>(
+                        &CUIAutomation,
+                        None,
+                        CLSCTX_INPROC_SERVER,
+                    )
+                    .ok();
+                    let doc_ctx = uia_opt.as_ref().and_then(|uia| {
+                        let root = uia.ElementFromHandle(HWND(hwnd as *mut _)).ok()?;
+                        let (sr, rb) = match find_active_browser_doc_for_hwnd(uia, &root, hwnd, wr, None) {
+                            Some((d, r)) => (d, r),
+                            None => (
+                                root,
+                                RECT {
+                                    left: wr.left + 44,
+                                    top: wr.top + 44,
+                                    right: wr.right,
+                                    bottom: wr.bottom,
+                                },
+                            ),
                         };
-                        if tid.starts_with("@b") {
-                            if batch_scrolled {
-                                results.push(format!(
-                                    "{}. Berhenti: {} tidak bisa dipakai setelah scroll dalam satu batch (ambil snapshot baru).",
-                                    i + 1, tid
-                                ));
-                                break;
+                        Some((sr, rb))
+                    });
+
+                    let mut results: Vec<String> = Vec::new();
+                    let mut batch_scrolled = false;
+                    let expected_gen = current_scroll_gen();
+
+                    for (i, item) in steps.into_iter().take(15).enumerate() {
+                        let sub_act = item
+                            .get("action")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("click")
+                            .trim()
+                            .to_lowercase();
+                        let sub_tgt = item
+                            .get("target")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        let sub_txt = item
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let sub_key = item
+                            .get("key")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        let sub_clear = item.get("clear").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let sub_amount = item
+                            .get("amount")
+                            .and_then(|v| v.as_i64())
+                            .map(|n| n as i32);
+
+                        match sub_act.as_str() {
+                            "scroll" => {
+                                let dir = sub_tgt
+                                    .as_deref()
+                                    .or(sub_key.as_deref())
+                                    .unwrap_or("down");
+                                match perform_browser_scroll_blocking(hwnd, dir, sub_amount) {
+                                    Ok(m) => {
+                                        batch_scrolled = true;
+                                        results.push(format!("{}. {}", i + 1, m));
+                                    }
+                                    Err(e) => {
+                                        results.push(format!("{}. Gagal scroll: {}", i + 1, e));
+                                        break;
+                                    }
+                                }
                             }
-                            let Some(cref) = lookup_ref(tid) else {
-                                results.push(format!("{}. Ref {} tidak ditemukan.", i + 1, tid));
-                                continue;
-                            };
-                            if !cref.is_browser || cref.scroll_gen != expected_gen {
-                                results.push(format!(
-                                    "{}. Ref {} usang karena halaman sudah di-scroll.",
-                                    i + 1, tid
-                                ));
-                                break;
+                            "key" => {
+                                if let Some(k) = sub_key.as_deref().or(sub_tgt.as_deref()) {
+                                    let _ = win::send_keys(k);
+                                    std::thread::sleep(Duration::from_millis(35));
+                                    results.push(format!("{}. Tombol {}", i + 1, k));
+                                }
                             }
-                            unsafe {
-                                direct_click_in_window(cref.hwnd, cref.cx, cref.cy);
-                                if sub_act == "type" {
+                            "click" | "type" => {
+                                let Some(ref tid) = sub_tgt else {
+                                    results.push(format!("{}. Dilewati (target kosong)", i + 1));
+                                    continue;
+                                };
+                                if tid.starts_with("@b") {
+                                    if batch_scrolled {
+                                        results.push(format!(
+                                            "{}. Berhenti: {} tidak bisa dipakai setelah scroll dalam satu batch (ambil snapshot baru).",
+                                            i + 1, tid
+                                        ));
+                                        break;
+                                    }
+                                    let Some(cref) = lookup_ref(tid) else {
+                                        results.push(format!("{}. Ref {} tidak ditemukan.", i + 1, tid));
+                                        continue;
+                                    };
+                                    if !cref.is_browser || cref.scroll_gen != expected_gen {
+                                        results.push(format!(
+                                            "{}. Ref {} usang karena halaman sudah di-scroll.",
+                                            i + 1, tid
+                                        ));
+                                        break;
+                                    }
                                     let enter_after = sub_key
                                         .as_deref()
                                         .is_some_and(|k| k.eq_ignore_ascii_case("enter"));
-                                    perform_type_after_focus(&sub_txt, sub_clear, enter_after);
-                                    results.push(format!("{}. Isi \"{}\"", i + 1, cref.name));
+                                    let note = if let (Some(uia), Some((sr, rb))) = (uia_opt.as_ref(), doc_ctx.as_ref()) {
+                                        execute_verified_browser_ref(
+                                            uia,
+                                            sr,
+                                            *rb,
+                                            &cref,
+                                            sub_act == "type",
+                                            &sub_txt,
+                                            sub_clear,
+                                            enter_after,
+                                        )
+                                    } else {
+                                        direct_click_in_window(cref.hwnd, cref.cx, cref.cy);
+                                        if sub_act == "type" {
+                                            perform_type_after_focus(&sub_txt, sub_clear, enter_after);
+                                            format!("Isi \"{}\"", cref.name)
+                                        } else {
+                                            std::thread::sleep(Duration::from_millis(35));
+                                            format!("Klik \"{}\"", cref.name)
+                                        }
+                                    };
+                                    results.push(format!("{}. {}", i + 1, note));
                                 } else {
-                                    std::thread::sleep(Duration::from_millis(35));
-                                    results.push(format!("{}. Klik \"{}\"", i + 1, cref.name));
+                                    results.push(format!(
+                                        "{}. Target '{}' harus memakai ref @bN di dalam batch.",
+                                        i + 1, tid
+                                    ));
                                 }
                             }
-                        } else {
-                            results.push(format!(
-                                "{}. Target '{}' harus memakai ref @bN di dalam batch.",
-                                i + 1, tid
-                            ));
+                            other => {
+                                results.push(format!("{}. Aksi '{}' tidak didukung di batch.", i + 1, other));
+                            }
                         }
                     }
-                    other => {
-                        results.push(format!("{}. Aksi '{}' tidak didukung di batch.", i + 1, other));
-                    }
-                }
-            }
 
-            let summary = if results.is_empty() {
-                "Batch selesai tanpa aksi.".to_string()
-            } else {
-                results.join("\n")
-            };
-            return append_snapshot_if_requested(summary, browser.as_deref(), snap_after, batch_scrolled);
+                    let summary = if results.is_empty() {
+                        "Batch selesai tanpa aksi.".to_string()
+                    } else {
+                        results.join("\n")
+                    };
+                    Ok((summary, batch_scrolled))
+                })();
+
+                if init_ok {
+                    CoUninitialize();
+                }
+                res
+            })
+            .join()
+            .unwrap_or_else(|_| Err("Worker batch browser terhenti.".to_string()))?;
+
+            return append_snapshot_if_requested(
+                summary_res.0,
+                browser.as_deref(),
+                snap_after,
+                summary_res.1,
+            );
         }
 
         if act == "skip_ad" {
@@ -1270,32 +1542,72 @@ pub async fn browser_act(
                                 tid
                             ));
                         }
-                        let _ = ensure_window_restored_and_rect(cref.hwnd);
-                        unsafe {
-                            direct_click_in_window(cref.hwnd, cref.cx, cref.cy);
-                        }
-                        if act == "type" {
-                            let txt = text.as_deref().unwrap_or("");
-                            let enter_after = key
-                                .as_deref()
-                                .map(|k| k.eq_ignore_ascii_case("enter"))
-                                .unwrap_or(false);
-                            unsafe {
-                                perform_type_after_focus(txt, clear_first, enter_after);
+                        let is_type = act == "type";
+                        let txt_owned = text.clone().unwrap_or_default();
+                        let enter_after = key
+                            .as_deref()
+                            .map(|k| k.eq_ignore_ascii_case("enter"))
+                            .unwrap_or(false);
+                        let cref_c = cref.clone();
+                        let msg = std::thread::spawn(move || unsafe {
+                            let mut wr = ensure_window_restored_and_rect(cref_c.hwnd);
+                            win::focus_hwnd(cref_c.hwnd);
+                            std::thread::sleep(Duration::from_millis(45));
+                            let _ = GetWindowRect(HWND(cref_c.hwnd as *mut _), &mut wr);
+                            let init_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+                            let out = (|| -> String {
+                                if let Ok(uia) = CoCreateInstance::<_, IUIAutomation>(
+                                    &CUIAutomation,
+                                    None,
+                                    CLSCTX_INPROC_SERVER,
+                                ) {
+                                    if let Ok(root) = uia.ElementFromHandle(HWND(cref_c.hwnd as *mut _)) {
+                                        let (sr, rb) = match find_active_browser_doc_for_hwnd(
+                                            &uia,
+                                            &root,
+                                            cref_c.hwnd,
+                                            wr,
+                                            None,
+                                        ) {
+                                            Some((d, r)) => (d, r),
+                                            None => (
+                                                root,
+                                                RECT {
+                                                    left: wr.left + 44,
+                                                    top: wr.top + 44,
+                                                    right: wr.right,
+                                                    bottom: wr.bottom,
+                                                },
+                                            ),
+                                        };
+                                        return execute_verified_browser_ref(
+                                            &uia,
+                                            &sr,
+                                            rb,
+                                            &cref_c,
+                                            is_type,
+                                            &txt_owned,
+                                            clear_first,
+                                            enter_after,
+                                        );
+                                    }
+                                }
+                                direct_click_in_window(cref_c.hwnd, cref_c.cx, cref_c.cy);
+                                if is_type {
+                                    perform_type_after_focus(&txt_owned, clear_first, enter_after);
+                                    format!("Isi \"{}\"", cref_c.name)
+                                } else {
+                                    format!("Klik \"{}\"", cref_c.name)
+                                }
+                            })();
+                            if init_ok {
+                                CoUninitialize();
                             }
-                            return append_snapshot_if_requested(
-                                format!("Teks diketik ke \"{}\".", cref.name),
-                                browser.as_deref(),
-                                snap_after,
-                                false,
-                            );
-                        }
-                        return append_snapshot_if_requested(
-                            format!("Elemen \"{}\" diklik.", cref.name),
-                            browser.as_deref(),
-                            snap_after,
-                            false,
-                        );
+                            out
+                        })
+                        .join()
+                        .unwrap_or_else(|_| format!("Klik \"{}\"", cref.name));
+                        return append_snapshot_if_requested(msg, browser.as_deref(), snap_after, false);
                     }
                 }
             }
@@ -1552,6 +1864,8 @@ pub async fn desktop_snapshot(app: Option<String>, query: Option<String>) -> Res
                             cx,
                             cy,
                             name,
+                            ct: 0,
+                            runtime_id: Vec::new(),
                             is_browser: false,
                             scroll_gen: 0,
                         },

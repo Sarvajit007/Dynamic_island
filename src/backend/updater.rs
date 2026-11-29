@@ -179,6 +179,69 @@ pub fn select_best_asset(assets: &[ReleaseAssetCandidate]) -> Option<(String, St
     best.map(|(_, n, u, s)| (n, u, s))
 }
 
+/// Extracts the release tag (`v0.2.1`) from a `github.com/<owner>/<repo>/releases/tag/<tag>`
+/// redirect `Location` URL so update checks work even when `api.github.com` hits its 60/hr limit.
+pub fn extract_tag_from_release_redirect(location: &str) -> Option<String> {
+    let trimmed = location.trim();
+    let idx = trimmed.find("/releases/tag/")?;
+    let after = &trimmed[idx + "/releases/tag/".len()..];
+    let tag = after.split(['?', '#', '/']).next()?.trim();
+    if tag.is_empty() || parse_semver(tag).is_none() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+async fn check_latest_release_via_redirect() -> Option<UpdateCheckOutcome> {
+    let no_redir = reqwest::Client::builder()
+        .user_agent(format!("SelaBar/{}", CURRENT_VERSION))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .ok()?;
+    let latest_url = format!("{}/releases/latest", REPO_URL);
+    let resp = no_redir.get(&latest_url).send().await.ok()?;
+    let loc = resp.headers().get("location")?.to_str().ok()?;
+    let tag = extract_tag_from_release_redirect(loc)?;
+    let latest_ver = normalize_version_display(&tag);
+    if !is_newer_version(CURRENT_VERSION, &tag) {
+        return Some(UpdateCheckOutcome::UpToDate {
+            current: CURRENT_VERSION.to_string(),
+            latest: latest_ver,
+        });
+    }
+
+    let html_url = format!("{}/releases/tag/{}", REPO_URL, tag);
+    let candidate_name = format!("SelaBar-v{}-Setup.exe", latest_ver);
+    let candidate_url = format!("{}/releases/download/{}/{}", REPO_URL, tag, candidate_name);
+    let (asset_name, asset_url, asset_size) = match reqwest::Client::builder()
+        .user_agent(format!("SelaBar/{}", CURRENT_VERSION))
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(10))
+        .build()
+    {
+        Ok(probe) => match probe.head(&candidate_url).send().await {
+            Ok(h) if h.status().is_success() => {
+                (candidate_name, candidate_url, h.content_length().unwrap_or(0))
+            }
+            _ => (String::new(), String::new(), 0),
+        },
+        Err(_) => (String::new(), String::new(), 0),
+    };
+
+    Some(UpdateCheckOutcome::UpdateAvailable(UpdateReleaseInfo {
+        version: latest_ver,
+        tag_name: tag,
+        html_url,
+        notes: String::new(),
+        asset_name,
+        asset_url,
+        asset_size,
+    }))
+}
+
 pub async fn check_latest_release() -> UpdateCheckOutcome {
     if system::internet_connected() == Some(false) {
         return UpdateCheckOutcome::Offline;
@@ -202,6 +265,9 @@ pub async fn check_latest_release() -> UpdateCheckOutcome {
     {
         Ok(r) => r,
         Err(e) => {
+            if let Some(fallback) = check_latest_release_via_redirect().await {
+                return fallback;
+            }
             if e.is_timeout() {
                 return UpdateCheckOutcome::Error("Waktu cek update habis (timeout).".to_string());
             }
@@ -220,11 +286,17 @@ pub async fn check_latest_release() -> UpdateCheckOutcome {
         };
     }
     if status.as_u16() == 403 || status.as_u16() == 429 {
+        if let Some(fallback) = check_latest_release_via_redirect().await {
+            return fallback;
+        }
         return UpdateCheckOutcome::Error(
             "Batas request GitHub API tercapai; coba lagi beberapa menit.".to_string(),
         );
     }
     if !status.is_success() {
+        if let Some(fallback) = check_latest_release_via_redirect().await {
+            return fallback;
+        }
         return UpdateCheckOutcome::Error(format!("GitHub API HTTP {}", status.as_u16()));
     }
 
@@ -455,5 +527,25 @@ mod tests {
             size: 1000,
         }];
         assert!(select_best_asset(&blocked).is_none());
+    }
+
+    #[test]
+    fn extract_tag_from_release_redirect_parses_semver_tags() {
+        assert_eq!(
+            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases/tag/v0.2.1"),
+            Some("v0.2.1".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases/tag/0.3.0?ref=latest"),
+            Some("0.3.0".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases"),
+            None
+        );
+        assert_eq!(
+            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases/tag/not-a-ver"),
+            None
+        );
     }
 }
