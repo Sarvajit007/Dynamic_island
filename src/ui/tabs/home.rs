@@ -658,8 +658,20 @@ fn draw_companion_card(
                     .vcenter()
                     .nowrap(),
             );
+            let meeting = system::detect_meeting_link(&ev.note)
+                .or_else(|| system::detect_meeting_link(&ev.title));
+            let clean_title = if let Some(ref lk) = meeting {
+                let stripped = ev.title.replace(&lk.url, "").trim().to_string();
+                if stripped.is_empty() {
+                    lk.provider.label().to_string()
+                } else {
+                    stripped
+                }
+            } else {
+                ev.title.clone()
+            };
             d2d.draw_text(
-                &ev.title,
+                &clean_title,
                 Rect::new(rx, rect.y + 70.0, rw, 20.0),
                 &TextStyle::default()
                     .size(12.5)
@@ -667,8 +679,6 @@ fn draw_companion_card(
                     .color(Color::white(if up_hit.hovered { 0.98 } else { 0.90 }))
                     .ellipsis(),
             );
-            let meeting = system::detect_meeting_link(&ev.note)
-                .or_else(|| system::detect_meeting_link(&ev.title));
             let rel_w = if meeting.is_some() { (rw - 48.0).max(40.0) } else { rw };
             d2d.draw_text(
                 &format_event_day_rel(ev),

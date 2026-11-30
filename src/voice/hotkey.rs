@@ -19,6 +19,7 @@ pub const HOTKEY_DICTATE: i32 = 2;
 pub const HOTKEY_ESCAPE: i32 = 3;
 pub const HOTKEY_LIVE: i32 = 4;
 pub const HOTKEY_CHAT: i32 = 5;
+pub const HOTKEY_SCREEN_AI: i32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeyBindings {
@@ -26,6 +27,7 @@ pub struct HotkeyBindings {
     pub dictate: String,
     pub ask: String,
     pub chat: String,
+    pub screen_ai: String,
 }
 
 impl Default for HotkeyBindings {
@@ -35,6 +37,7 @@ impl Default for HotkeyBindings {
             dictate: "Ctrl+Alt+D".to_string(),
             ask: "Ctrl+Alt+C".to_string(),
             chat: "Alt+C".to_string(),
+            screen_ai: "Ctrl+Alt+Z".to_string(),
         }
     }
 }
@@ -47,6 +50,7 @@ impl HotkeyBindings {
             dictate: if s.hotkey_dictate.trim().is_empty() { def.dictate } else { s.hotkey_dictate.clone() },
             ask: if s.hotkey_ask.trim().is_empty() { def.ask } else { s.hotkey_ask.clone() },
             chat: if s.hotkey_chat.trim().is_empty() { def.chat } else { s.hotkey_chat.clone() },
+            screen_ai: if s.hotkey_screen_ai.trim().is_empty() { def.screen_ai } else { s.hotkey_screen_ai.clone() },
         }
     }
 }
@@ -232,6 +236,7 @@ unsafe fn register_hotkey_bindings(b: &HotkeyBindings) -> Vec<String> {
         (HOTKEY_DICTATE, b.dictate.as_str(), "Dikte"),
         (HOTKEY_CHAT, b.chat.as_str(), "Chat AI"),
         (HOTKEY_LIVE, b.ask.as_str(), "Ask AI"),
+        (HOTKEY_SCREEN_AI, b.screen_ai.as_str(), "Layar ke AI"),
     ];
     for (id, spec, _) in entries {
         if let Some((mods, vk)) = parse_hotkey(spec) {
@@ -250,6 +255,7 @@ unsafe fn unregister_action_hotkeys() {
     UnregisterHotKey(std::ptr::null_mut(), HOTKEY_DICTATE);
     UnregisterHotKey(std::ptr::null_mut(), HOTKEY_CHAT);
     UnregisterHotKey(std::ptr::null_mut(), HOTKEY_LIVE);
+    UnregisterHotKey(std::ptr::null_mut(), HOTKEY_SCREEN_AI);
 }
 
 #[derive(Clone)]
@@ -476,6 +482,12 @@ impl HotkeyManager {
                             HOTKEY_LIVE => {
                                 crate::backend::logfile::append("[hotkey] ask -> open ask");
                                 ui.send(UiEvent::HotkeyOpenAsk);
+                            }
+                            HOTKEY_SCREEN_AI => {
+                                crate::backend::logfile::append(
+                                    "[hotkey] screen_ai -> capture fullscreen",
+                                );
+                                ui.send(UiEvent::HotkeyScreenAi);
                             }
                             _ => {}
                         }

@@ -305,6 +305,13 @@ pub enum UiEvent {
     HotkeyVoiceStop,
     HotkeyOpenChat,
     HotkeyOpenAsk,
+    HotkeyScreenAi,
+    ScreenAiCaptured {
+        ok: bool,
+        path: String,
+        size_bytes: u64,
+        err: String,
+    },
     HotkeyRegistrationFailures(Vec<String>),
     VoiceState {
         gen: u64,

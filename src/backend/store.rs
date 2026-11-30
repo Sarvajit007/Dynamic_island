@@ -68,6 +68,15 @@ impl StoreManager {
         }
     }
 
+    #[cfg(test)]
+    pub fn new_in_dir(dir: &Path) -> Self {
+        let _ = fs::create_dir_all(dir);
+        Self {
+            file_path: dir.join("store.json"),
+            data: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
     pub fn get(&self, key: &str) -> Value {
         let guard = self.data.lock().unwrap_or_else(|e| e.into_inner());
         guard.get(key).cloned().unwrap_or(Value::Null)

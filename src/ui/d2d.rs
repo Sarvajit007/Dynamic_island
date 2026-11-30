@@ -1169,7 +1169,36 @@ impl D2dEngine {
         }
     }
 
-    /// Renders the DeskNotch shell silhouette (`#0b0b0d` Obsidian Black or translucent Glass frost).
+    /// Builds either a floating 4-corner Dynamic Island rounded rectangle or a top-flush Notch geometry.
+    pub fn build_shell_geometry(
+        &self,
+        rect: Rect,
+        radius: f32,
+        ear_radius: f32,
+        is_island: bool,
+    ) -> Option<ID2D1Geometry> {
+        if is_island {
+            let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+            let rr = D2D1_ROUNDED_RECT {
+                rect: rect.to_d2d(),
+                radiusX: r,
+                radiusY: r,
+            };
+            unsafe {
+                self.d2d_factory
+                    .CreateRoundedRectangleGeometry(&rr)
+                    .ok()
+                    .map(Into::into)
+            }
+        } else {
+            self.build_notch_path(rect, radius, ear_radius)
+                .map(Into::into)
+        }
+    }
+
+    /// Renders the SelaBar shell silhouette (`#0b0b0d` Obsidian Black or translucent Glass frost)
+    /// in either top-flush Notch mode or floating Dynamic Island mode.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_notch_shell(
         &mut self,
         rect: Rect,
@@ -1177,15 +1206,18 @@ impl D2dEngine {
         ear_radius: f32,
         is_glass: bool,
         is_open: bool,
+        is_island: bool,
         accent: Color,
         edge_glow: f32,
     ) {
-        let Some(geom) = self.build_notch_path(rect, bottom_radius, ear_radius) else {
+        let Some(geom) = self.build_shell_geometry(rect, bottom_radius, ear_radius, is_island) else {
             return;
         };
 
         let fill_color = if is_glass {
             Color::rgba(18, 19, 24, 0.86)
+        } else if is_island {
+            Color::rgb(0, 0, 0)
         } else {
             Color::rgb(11, 11, 13) // #0b0b0d
         };
@@ -1268,16 +1300,18 @@ impl D2dEngine {
         rect: Rect,
         bottom_radius: f32,
         ear_radius: f32,
+        is_island: bool,
         phase: f32,
         subtle_thin: bool,
     ) {
-        let Some(geom) = self.build_notch_path(rect, bottom_radius, ear_radius) else {
+        let Some(geom) = self.build_shell_geometry(rect, bottom_radius, ear_radius, is_island) else {
             return;
         };
+        let eff_ear = if is_island { 0.0 } else { ear_radius };
         let bounds = Rect::new(
-            rect.x - ear_radius,
+            rect.x - eff_ear,
             rect.y,
-            rect.w + ear_radius * 2.0,
+            rect.w + eff_ear * 2.0,
             rect.h,
         );
         self.push_geometry_clip(&geom, bounds);
@@ -1415,10 +1449,10 @@ impl D2dEngine {
         }
     }
 
-    pub fn push_notch_clip(&mut self, rect: Rect, bottom_radius: f32, ear_radius: f32) {
-        if let Some(pg) = self.build_notch_path(rect, bottom_radius, ear_radius) {
-            let g: ID2D1Geometry = pg.into();
-            self.push_geometry_clip(&g, Rect::new(rect.x - ear_radius, rect.y, rect.w + ear_radius * 2.0, rect.h));
+    pub fn push_notch_clip(&mut self, rect: Rect, bottom_radius: f32, ear_radius: f32, is_island: bool) {
+        if let Some(g) = self.build_shell_geometry(rect, bottom_radius, ear_radius, is_island) {
+            let eff_ear = if is_island { 0.0 } else { ear_radius };
+            self.push_geometry_clip(&g, Rect::new(rect.x - eff_ear, rect.y, rect.w + eff_ear * 2.0, rect.h));
         }
     }
 
@@ -1520,11 +1554,13 @@ impl D2dEngine {
     }
 
     /// Tauri `ambientVideo` style ambient glow wash inside the lower 90% of the expanded notch while music plays.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_music_ambient_glow(
         &mut self,
         rect: Rect,
         bottom_radius: f32,
         ear_radius: f32,
+        is_island: bool,
         accent: Color,
         phase: f32,
         opacity: f32,
@@ -1533,13 +1569,14 @@ impl D2dEngine {
         if op <= 0.004 || rect.w <= 20.0 || rect.h <= 20.0 {
             return;
         }
-        let Some(geom) = self.build_notch_path(rect, bottom_radius, ear_radius) else {
+        let Some(geom) = self.build_shell_geometry(rect, bottom_radius, ear_radius, is_island) else {
             return;
         };
+        let eff_ear = if is_island { 0.0 } else { ear_radius };
         let bounds = Rect::new(
-            rect.x - ear_radius,
+            rect.x - eff_ear,
             rect.y,
-            rect.w + ear_radius * 2.0,
+            rect.w + eff_ear * 2.0,
             rect.h,
         );
         self.push_geometry_clip(&geom, bounds);

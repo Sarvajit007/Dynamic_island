@@ -308,16 +308,26 @@ fn parse_url_tab_info(raw: &str) -> (bool, Vec<String>, Vec<String>) {
     (is_pure_root, domain_kws, specific_kws)
 }
 
-pub(crate) const BROWSER_STEMS: [&str; 9] = [
+pub(crate) const BROWSER_STEMS: [&str; 19] = [
     "chrome",
     "msedge",
     "firefox",
     "brave",
     "opera",
+    "opera_gx",
     "vivaldi",
     "arc",
     "zen",
     "zenbrowser",
+    "ardia",
+    "dia",
+    "helium",
+    "comet",
+    "thorium",
+    "chromium",
+    "floorp",
+    "librewolf",
+    "waterfox",
 ];
 
 pub(crate) struct WindowEnumItem {
@@ -708,6 +718,8 @@ pub(crate) fn normalize_browser_token(hint: &str) -> String {
         tok = "opera".to_string();
     } else if tok.contains("vivaldi") {
         tok = "vivaldi".to_string();
+    } else if tok.contains("ardia") {
+        tok = "ardia".to_string();
     } else if tok.contains("arc") {
         tok = "arc".to_string();
     }
@@ -1177,6 +1189,10 @@ fn find_browser_exe_for_token(tok: &str) -> Option<String> {
             format!("{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", pf),
             format!("{}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", local),
         ],
+        "ardia" => vec![
+            format!("{}\\Programs\\Ardia\\Ardia.exe", local),
+            format!("{}\\Ardia\\Ardia.exe", pf),
+        ],
         _ => Vec::new(),
     };
     candidates
@@ -1205,6 +1221,7 @@ fn launch_specific_browser_with_url(tok: &str, full_url: &str) -> Option<isize> 
         "zen" | "zenbrowser" => "Zen",
         "firefox" => "Firefox",
         "brave" => "Brave",
+        "ardia" => "Ardia",
         _ => tok,
     };
     if launch_app(tok, display_name) {
@@ -2283,6 +2300,9 @@ fn try_open_whatsapp_chat_blocking(hwnd: isize, raw_sender: &str, delay_ms: u64)
                                     .CurrentName()
                                     .map(|s| s.to_string().to_lowercase())
                                     .unwrap_or_default();
+                                if zapfast_is_in_chat_search_name(&nm) {
+                                    continue;
+                                }
                                 let is_wa_search = ["cari", "search", "obrolan", "chat"]
                                     .iter()
                                     .any(|k| nm.contains(k));
@@ -2302,6 +2322,9 @@ fn try_open_whatsapp_chat_blocking(hwnd: isize, raw_sender: &str, delay_ms: u64)
                                     && br.top <= doc_r.top + 260
                                 {
                                     let search_min_x = (br.left - 24).max(doc_r.left + 32);
+                                    let search_max_x = (br.right + 64)
+                                        .min(doc_r.right - 8)
+                                        .max(sidebar_max_x);
                                     if GetForegroundWindow().0 as isize == hwnd {
                                         let _ = ed.SetFocus();
                                         let ecx = (br.left + br.right) / 2;
@@ -2318,7 +2341,7 @@ fn try_open_whatsapp_chat_blocking(hwnd: isize, raw_sender: &str, delay_ms: u64)
                                                 &search_root,
                                                 &search_variants_low,
                                                 search_min_x,
-                                                sidebar_max_x,
+                                                search_max_x,
                                                 br.bottom + 12,
                                                 content_max_y,
                                                 true,
@@ -2344,6 +2367,70 @@ fn try_open_whatsapp_chat_blocking(hwnd: isize, raw_sender: &str, delay_ms: u64)
                                     }
                                     break;
                                 }
+                            }
+                        }
+                    }
+                    // Narrow/single-pane browser fallback: exit open chat via Back button or Esc and re-scan list.
+                    if !opened && GetForegroundWindow().0 as isize == hwnd {
+                        let mut backed_out = false;
+                        let v_btn = make_uia_i4(UIA_ButtonControlTypeId.0);
+                        if let Ok(cond) =
+                            uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &v_btn)
+                        {
+                            if let Ok(btns) = search_root.FindAll(TreeScope_Descendants, &cond) {
+                                let bn = btns.Length().unwrap_or(0).min(80);
+                                for i in 0..bn {
+                                    let Ok(b) = btns.GetElement(i) else { continue };
+                                    if b.CurrentIsOffscreen().map(|v| v.as_bool()).unwrap_or(false)
+                                    {
+                                        continue;
+                                    }
+                                    let Ok(br) = b.CurrentBoundingRectangle() else { continue };
+                                    if br.left <= doc_r.left + 120 && br.top <= doc_r.top + 135 {
+                                        let nm = b
+                                            .CurrentName()
+                                            .map(|s| s.to_string().to_lowercase())
+                                            .unwrap_or_default();
+                                        if ["kembali", "back", "chat list", "daftar obrolan"]
+                                            .iter()
+                                            .any(|k| nm.contains(k))
+                                        {
+                                            let cx = (br.left + br.right) / 2;
+                                            let cy = (br.top + br.bottom) / 2;
+                                            mouse_click_screen_restore(cx, cy);
+                                            backed_out = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !backed_out {
+                            let _ = win::send_keys("esc");
+                        }
+                        std::thread::sleep(Duration::from_millis(220));
+                        let narrow_max_x = if (doc_r.right - doc_r.left) <= 780 {
+                            doc_r.right - 8
+                        } else {
+                            sidebar_max_x
+                        };
+                        if let Some((cx, cy)) = scan_wa_sidebar(
+                            &uia,
+                            &search_root,
+                            &variants_low,
+                            doc_r.left + 8,
+                            narrow_max_x,
+                            content_min_y,
+                            content_max_y,
+                            false,
+                        ) {
+                            if GetForegroundWindow().0 as isize == hwnd {
+                                mouse_click_screen_restore(cx, cy);
+                                opened = true;
+                                crate::backend::logfile::append(&format!(
+                                    "[wa-chat] back-out pass matched sender='{}' at ({},{})",
+                                    raw_sender_owned, cx, cy
+                                ));
                             }
                         }
                     }
@@ -2793,9 +2880,32 @@ pub(crate) fn zapfast_is_composer_name(name_lower: &str) -> bool {
     matches!(s, "pesan" | "message")
 }
 
+pub(crate) fn zapfast_is_in_chat_search_name(name_lower: &str) -> bool {
+    let low = name_lower.trim().to_ascii_lowercase();
+    let s = low.as_str();
+    if s.is_empty() {
+        return false;
+    }
+    const IN_CHAT_SEARCH_CUES: &[&str] = &[
+        "cari pesan",
+        "cari dalam",
+        "cari di chat",
+        "cari di obrolan",
+        "cari di percakapan",
+        "cari dokumen",
+        "search messages",
+        "search in chat",
+        "search within",
+        "search this chat",
+        "find in chat",
+        "find messages",
+    ];
+    IN_CHAT_SEARCH_CUES.iter().any(|c| s.contains(c))
+}
+
 pub(crate) fn zapfast_is_search_name(name_lower: &str) -> bool {
     let s = name_lower.trim();
-    if s.is_empty() || zapfast_is_composer_name(s) {
+    if s.is_empty() || zapfast_is_composer_name(s) || zapfast_is_in_chat_search_name(s) {
         return false;
     }
     const SEARCH_CUES: &[&str] = &[
@@ -2820,7 +2930,9 @@ pub(crate) fn zapfast_pane_role(
 ) -> ZapFastPane {
     let win_w = (win_rect.right - win_rect.left).max(1);
     let win_h = (win_rect.bottom - win_rect.top).max(1);
-    let sidebar_max_x = win_rect.left + (win_w as f32 * 0.44) as i32;
+    let adaptive_min_sidebar = 430.min((win_w as f32 * 0.56) as i32);
+    let sidebar_max_x =
+        win_rect.left + ((win_w as f32 * 0.45) as i32).max(adaptive_min_sidebar);
     let right_pane_min_x = win_rect.left + (win_w as f32 * 0.28) as i32;
     let composer_min_y = win_rect.top + (win_h as f32 * 0.55) as i32;
 
@@ -2906,11 +3018,12 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
         COINIT_MULTITHREADED,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, TreeScope_Descendants,
-        UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_DataItemControlTypeId,
-        UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_HyperlinkControlTypeId,
-        UIA_ListItemControlTypeId, UIA_PaneControlTypeId, UIA_TextControlTypeId,
-        UIA_TreeItemControlTypeId,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+        IUIAutomationSelectionItemPattern, TreeScope_Descendants, UIA_ButtonControlTypeId,
+        UIA_ControlTypePropertyId, UIA_DataItemControlTypeId, UIA_EditControlTypeId,
+        UIA_GroupControlTypeId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId,
+        UIA_ListItemControlTypeId, UIA_PaneControlTypeId, UIA_SelectionItemPatternId,
+        UIA_TextControlTypeId, UIA_TreeItemControlTypeId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
 
@@ -2939,6 +3052,13 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
         return true;
     }
     let variants_low: Vec<String> = variants.iter().map(|v| v.to_lowercase()).collect();
+    let mut search_variants_low = variants_low.clone();
+    for tok in variants[0].split_whitespace() {
+        let t_low = tok.to_lowercase();
+        if t_low.chars().count() >= 4 && !search_variants_low.contains(&t_low) {
+            search_variants_low.push(t_low);
+        }
+    }
 
     std::thread::sleep(Duration::from_millis(120));
     let hwnd = unsafe { GetForegroundWindow().0 as isize };
@@ -2951,14 +3071,32 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
     }
 
     unsafe {
+        unsafe fn invoke_or_select_uia_el(el: &IUIAutomationElement) -> bool {
+            if let Ok(inv) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            {
+                if inv.Invoke().is_ok() {
+                    return true;
+                }
+            }
+            if let Ok(sel) = el
+                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+            {
+                if sel.Select().is_ok() {
+                    return true;
+                }
+            }
+            false
+        }
+
         unsafe fn scan_zapfast_sidebar(
             uia: &IUIAutomation,
             root: &IUIAutomationElement,
             wr: RECT,
             variants_low: &[String],
             min_y: i32,
-        ) -> Option<(i32, i32)> {
-            let mut best: Option<(i32, i32, i32, i32)> = None;
+            col_bounds: Option<(i32, i32)>,
+        ) -> Option<(i32, i32, IUIAutomationElement)> {
+            let mut best: Option<(i32, usize, i32, i32, i32, IUIAutomationElement)> = None;
             for (ct, is_row) in [
                 (UIA_ListItemControlTypeId.0, true),
                 (UIA_DataItemControlTypeId.0, true),
@@ -2987,7 +3125,15 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                     let Ok(br) = el.CurrentBoundingRectangle() else {
                         continue;
                     };
-                    if zapfast_pane_role(br, wr) != ZapFastPane::LeftSidebar {
+                    let pane = zapfast_pane_role(br, wr);
+                    if pane == ZapFastPane::ChatComposerZone {
+                        continue;
+                    }
+                    if let Some((c_min, c_max)) = col_bounds {
+                        if br.left < c_min || br.right > c_max {
+                            continue;
+                        }
+                    } else if pane != ZapFastPane::LeftSidebar {
                         continue;
                     }
                     let bw = br.right - br.left;
@@ -2996,7 +3142,7 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                         continue;
                     }
                     if is_row {
-                        if bw < 90 || bh < 24 || bh > 190 {
+                        if bw < 90 || bh < 24 || bh > 200 {
                             continue;
                         }
                     } else if bw < 8 || bh < 8 || bh > 96 {
@@ -3010,23 +3156,59 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                     let n_low = n_clean.to_lowercase();
                     if is_wa_chrome_text_ext(&n_low, variants_low, is_row)
                         || zapfast_is_search_name(&n_low)
+                        || zapfast_is_in_chat_search_name(&n_low)
                         || zapfast_is_composer_name(&n_low)
                     {
                         continue;
                     }
-                    if !zapfast_text_matches_contact(&n_clean, variants_low) {
+                    let mut matched_tier = 0u8;
+                    let mut matched_var = usize::MAX;
+                    for (vi, v_low) in variants_low.iter().enumerate() {
+                        if v_low.is_empty() {
+                            continue;
+                        }
+                        let tier = if n_low == *v_low {
+                            3
+                        } else if wa_row_matches_sender(&n_clean, v_low) {
+                            2
+                        } else if v_low.chars().count() >= 4 && n_low.contains(v_low.as_str()) {
+                            1
+                        } else {
+                            0
+                        };
+                        if tier > matched_tier {
+                            matched_tier = tier;
+                            matched_var = vi;
+                            if tier == 3 && vi == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    if matched_tier == 0 {
                         continue;
                     }
-                    let exact = variants_low.iter().any(|v| n_low == *v || wa_row_matches_sender(&n_clean, v));
-                    let score = if exact { 4 } else { 2 } + if is_row { 1 } else { 0 };
-                    let cx = (br.left + bw / 2).clamp(wr.left + 12, wr.right - 12);
+                    let score = (matched_tier as i32) * 2 + if is_row { 1 } else { 0 };
+                    let cx = if is_row && bw > 140 {
+                        (br.left + ((bw as f32 * 0.38).clamp(48.0, 180.0) as i32))
+                            .clamp(wr.left + 12, (br.right - 18).min(wr.right - 12))
+                    } else {
+                        (br.left + bw / 2).clamp(wr.left + 12, wr.right - 12)
+                    };
                     let cy = (br.top + bh / 2).clamp(wr.top + 12, wr.bottom - 12);
-                    if best.map_or(true, |(bs, btop, _, _)| score > bs || (score == bs && br.top < btop)) {
-                        best = Some((score, br.top, cx, cy));
+                    let better = match best {
+                        None => true,
+                        Some((bs, bvi, btop, _, _, _)) => {
+                            score > bs
+                                || (score == bs && matched_var < bvi)
+                                || (score == bs && matched_var == bvi && br.top < btop)
+                        }
+                    };
+                    if better {
+                        best = Some((score, matched_var, br.top, cx, cy, el));
                     }
                 }
             }
-            best.map(|(_, _, cx, cy)| (cx, cy))
+            best.map(|(_, _, _, cx, cy, el)| (cx, cy, el))
         }
 
         unsafe fn check_already_in_chat(
@@ -3071,13 +3253,121 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
             false
         }
 
+        unsafe fn has_in_chat_search_open(
+            uia: &IUIAutomation,
+            root: &IUIAutomationElement,
+            wr: RECT,
+        ) -> bool {
+            let win_w = (wr.right - wr.left).max(1);
+            let right_min_x = wr.left + (win_w as f32 * 0.42) as i32;
+            let v_edit = make_uia_i4(UIA_EditControlTypeId.0);
+            let Ok(cond) = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &v_edit) else {
+                return false;
+            };
+            let Ok(edits) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let n = edits.Length().unwrap_or(0).min(30);
+            for i in 0..n {
+                let Ok(ed) = edits.GetElement(i) else {
+                    continue;
+                };
+                if ed.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(false) {
+                    continue;
+                }
+                let nm = ed
+                    .CurrentName()
+                    .map(|s| s.to_string().to_lowercase())
+                    .unwrap_or_default();
+                if zapfast_is_in_chat_search_name(&nm) {
+                    return true;
+                }
+                if let Ok(br) = ed.CurrentBoundingRectangle() {
+                    if !zapfast_is_composer_name(&nm)
+                        && br.left >= right_min_x
+                        && br.top <= wr.top + 185
+                    {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+
+        unsafe fn exit_zapfast_chat_or_in_chat_search(
+            uia: &IUIAutomation,
+            root: &IUIAutomationElement,
+            hwnd: isize,
+            wr: RECT,
+            search_open: bool,
+        ) -> bool {
+            if GetForegroundWindow().0 as isize != hwnd {
+                return false;
+            }
+            if search_open {
+                let _ = win::send_keys("esc");
+                std::thread::sleep(Duration::from_millis(160));
+                if GetForegroundWindow().0 as isize != hwnd {
+                    return false;
+                }
+            }
+            let mut clicked_back = false;
+            let v_btn = make_uia_i4(UIA_ButtonControlTypeId.0);
+            if let Ok(cond) = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &v_btn) {
+                if let Ok(btns) = root.FindAll(TreeScope_Descendants, &cond) {
+                    let bn = btns.Length().unwrap_or(0).min(100);
+                    for i in 0..bn {
+                        let Ok(b) = btns.GetElement(i) else { continue };
+                        if b.CurrentIsOffscreen().map(|v| v.as_bool()).unwrap_or(false) {
+                            continue;
+                        }
+                        let Ok(br) = b.CurrentBoundingRectangle() else { continue };
+                        if br.left <= wr.left + 120 && br.top <= wr.top + 135 {
+                            let nm = b
+                                .CurrentName()
+                                .map(|s| s.to_string().to_lowercase())
+                                .unwrap_or_default();
+                            if [
+                                "kembali",
+                                "back",
+                                "daftar obrolan",
+                                "chat list",
+                                "tutup",
+                                "close",
+                            ]
+                            .iter()
+                            .any(|k| nm.contains(k))
+                            {
+                                let cx = (br.left + br.right) / 2;
+                                let cy = (br.top + br.bottom) / 2;
+                                mouse_click_screen_restore(cx, cy);
+                                clicked_back = true;
+                                crate::backend::logfile::append(&format!(
+                                    "[notif-zapfast] clicked Back button '{}' at ({},{})",
+                                    nm, cx, cy
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if !clicked_back {
+                let _ = win::send_keys("esc");
+                crate::backend::logfile::append("[notif-zapfast] sent Esc to exit chat/in-chat-search");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            true
+        }
+
         unsafe fn find_verified_search_edit(
             uia: &IUIAutomation,
             root: &IUIAutomationElement,
             wr: RECT,
         ) -> (Option<(IUIAutomationElement, RECT)>, bool) {
             let mut in_open_chat = false;
-            let mut best: Option<(i32, IUIAutomationElement, RECT)> = None;
+            let mut candidates: Vec<(i32, IUIAutomationElement, RECT, String, ZapFastPane)> =
+                Vec::new();
             let v_edit = make_uia_i4(UIA_EditControlTypeId.0);
             let Ok(cond) = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &v_edit) else {
                 return (None, false);
@@ -3107,13 +3397,28 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                     in_open_chat = true;
                     continue;
                 }
+                if zapfast_is_in_chat_search_name(&nm) {
+                    continue;
+                }
                 if bw < 70 || bh < 16 {
                     continue;
                 }
+                candidates.push((i, ed, br, nm, pane));
+            }
+            let mut best: Option<(i32, IUIAutomationElement, RECT)> = None;
+            for (_, ed, br, nm, pane) in candidates {
+                if pane == ZapFastPane::ChatHeader && in_open_chat {
+                    continue;
+                }
                 let named_search = zapfast_is_search_name(&nm);
-                let safe_pos = pane == ZapFastPane::LeftSidebar || br.top <= wr.top + 160;
-                if named_search || (pane == ZapFastPane::LeftSidebar && br.top <= wr.top + 240 && nm.is_empty()) {
-                    let score = if named_search { 3 } else { 1 } + if safe_pos { 1 } else { 0 };
+                let in_sidebar = pane == ZapFastPane::LeftSidebar;
+                let narrow_list_top = !in_open_chat && br.top <= wr.top + 220;
+                if (named_search && (in_sidebar || narrow_list_top))
+                    || (in_sidebar && br.top <= wr.top + 240 && nm.is_empty())
+                {
+                    let score = if named_search { 4 } else { 1 }
+                        + if in_sidebar { 2 } else { 0 }
+                        + if br.top <= wr.top + 200 { 1 } else { 0 };
                     if best.as_ref().map_or(true, |(bs, _, _)| score > *bs) {
                         best = Some((score, ed, br));
                     }
@@ -3124,6 +3429,7 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
 
         let init_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let mut handled = false;
+        let win_w = (wr.right - wr.left).max(1);
 
         if let Ok(uia) =
             CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
@@ -3138,13 +3444,28 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                     handled = true;
                 }
 
-                // 2. Contact visible directly in LeftSidebar? Click it without typing anything.
+                // 2. Contact visible directly in sidebar/list? Click it without typing anything.
+                let (mut search_opt, mut in_open_chat) = if handled {
+                    (None, false)
+                } else {
+                    find_verified_search_edit(&uia, &root, wr)
+                };
+
                 if !handled {
-                    if let Some((cx, cy)) =
-                        scan_zapfast_sidebar(&uia, &root, wr, &variants_low, wr.top + 40)
+                    let initial_col = if !in_open_chat && win_w <= 780 {
+                        Some((wr.left + 4, wr.right - 4))
+                    } else {
+                        None
+                    };
+                    if let Some((cx, cy, el)) =
+                        scan_zapfast_sidebar(&uia, &root, wr, &variants_low, wr.top + 40, initial_col)
                     {
                         if GetForegroundWindow().0 as isize == hwnd {
                             mouse_click_screen_restore(cx, cy);
+                            std::thread::sleep(Duration::from_millis(140));
+                            if !check_already_in_chat(&uia, &root, wr, &variants_low) {
+                                let _ = invoke_or_select_uia_el(&el);
+                            }
                             crate::backend::logfile::append(&format!(
                                 "[notif-zapfast] clicked sidebar contact query='{}' at ({},{})",
                                 variants[0], cx, cy
@@ -3154,13 +3475,47 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                     }
                 }
 
-                // 3. Dedicated verified Search Edit only — never focus/type in message composer or send Enter.
+                // 3. Dedicated verified global Search Edit only — exit in-chat search or open chat first if needed.
                 if !handled {
-                    let (mut search_opt, in_open_chat) =
-                        find_verified_search_edit(&uia, &root, wr);
+                    let chat_search_open = has_in_chat_search_open(&uia, &root, wr);
+                    if chat_search_open || (search_opt.is_none() && in_open_chat) {
+                        if exit_zapfast_chat_or_in_chat_search(&uia, &root, hwnd, wr, chat_search_open) {
+                            let (re_search, re_open) = find_verified_search_edit(&uia, &root, wr);
+                            search_opt = re_search;
+                            in_open_chat = re_open;
+                            let re_col = if !in_open_chat && win_w <= 780 {
+                                Some((wr.left + 4, wr.right - 4))
+                            } else {
+                                None
+                            };
+                            if let Some((cx, cy, el)) = scan_zapfast_sidebar(
+                                &uia,
+                                &root,
+                                wr,
+                                &variants_low,
+                                wr.top + 40,
+                                re_col,
+                            ) {
+                                if GetForegroundWindow().0 as isize == hwnd {
+                                    mouse_click_screen_restore(cx, cy);
+                                    std::thread::sleep(Duration::from_millis(140));
+                                    if !check_already_in_chat(&uia, &root, wr, &variants_low) {
+                                        let _ = invoke_or_select_uia_el(&el);
+                                    }
+                                    crate::backend::logfile::append(&format!(
+                                        "[notif-zapfast] post-exit clicked contact query='{}' at ({},{})",
+                                        variants[0], cx, cy
+                                    ));
+                                    handled = true;
+                                }
+                            }
+                        }
+                    }
+                }
 
+                if !handled {
                     if search_opt.is_none() {
-                        // Look for an explicit Search toggle button in LeftSidebar/top bar first.
+                        // Look for an explicit sidebar/list Search toggle button (never right-pane chat header search).
                         let v_btn = make_uia_i4(UIA_ButtonControlTypeId.0);
                         if let Ok(cond) = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &v_btn) {
                             if let Ok(btns) = root.FindAll(TreeScope_Descendants, &cond) {
@@ -3172,14 +3527,21 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                                     }
                                     let Ok(br) = b.CurrentBoundingRectangle() else { continue };
                                     let pane = zapfast_pane_role(br, wr);
-                                    if pane == ZapFastPane::ChatComposerZone {
+                                    if pane == ZapFastPane::ChatComposerZone
+                                        || (pane == ZapFastPane::ChatHeader && in_open_chat)
+                                    {
                                         continue;
                                     }
                                     let nm = b
                                         .CurrentName()
                                         .map(|s| s.to_string().to_lowercase())
                                         .unwrap_or_default();
-                                    if (pane == ZapFastPane::LeftSidebar || br.top <= wr.top + 160)
+                                    if zapfast_is_in_chat_search_name(&nm) {
+                                        continue;
+                                    }
+                                    let in_sidebar = pane == ZapFastPane::LeftSidebar;
+                                    let narrow_top = !in_open_chat && br.top <= wr.top + 180;
+                                    if (in_sidebar || narrow_top)
                                         && zapfast_is_search_name(&nm)
                                         && GetForegroundWindow().0 as isize == hwnd
                                     {
@@ -3212,6 +3574,9 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                                         .CurrentName()
                                         .map(|s| s.to_string().to_lowercase())
                                         .unwrap_or_default();
+                                    if zapfast_is_in_chat_search_name(&f_name) {
+                                        return Some(false);
+                                    }
                                     let f_rect = fe.CurrentBoundingRectangle().ok()?;
                                     let f_pane = zapfast_pane_role(f_rect, wr);
                                     if f_pane == ZapFastPane::ChatComposerZone
@@ -3233,19 +3598,28 @@ fn open_zapfast_chat_blocking(hint: &str, sender_title: &str) -> bool {
                                 std::thread::sleep(Duration::from_millis(30));
                                 send_unicode_text(&variants[0]);
 
-                                for wait_ms in [380u64, 380] {
+                                let res_col = Some((
+                                    (s_rect.left - 56).max(wr.left + 4),
+                                    (s_rect.right + 72).min(wr.right - 4),
+                                ));
+                                for wait_ms in [340u64, 380, 420] {
                                     std::thread::sleep(Duration::from_millis(wait_ms));
                                     if GetForegroundWindow().0 as isize != hwnd {
                                         break;
                                     }
-                                    if let Some((cx, cy)) = scan_zapfast_sidebar(
+                                    if let Some((cx, cy, el)) = scan_zapfast_sidebar(
                                         &uia,
                                         &root,
                                         wr,
-                                        &variants_low,
-                                        s_rect.bottom + 6,
+                                        &search_variants_low,
+                                        s_rect.bottom + 2,
+                                        res_col,
                                     ) {
                                         mouse_click_screen_restore(cx, cy);
+                                        std::thread::sleep(Duration::from_millis(160));
+                                        if !check_already_in_chat(&uia, &root, wr, &variants_low) {
+                                            let _ = invoke_or_select_uia_el(&el);
+                                        }
                                         handled = true;
                                         crate::backend::logfile::append(&format!(
                                             "[notif-zapfast] search clicked result query='{}' at ({},{})",
@@ -3684,6 +4058,13 @@ pub async fn set_volume(level: Option<i64>, delta: Option<i64>) -> Value {
 
 static APPS_CACHE: OnceLock<Mutex<Vec<InstalledApp>>> = OnceLock::new();
 
+pub fn cached_installed_apps_nonblocking() -> Vec<InstalledApp> {
+    APPS_CACHE
+        .get()
+        .and_then(|m| m.try_lock().ok().map(|g| g.clone()))
+        .unwrap_or_default()
+}
+
 pub fn list_installed_apps(force_refresh: bool) -> Vec<InstalledApp> {
     let cache = APPS_CACHE.get_or_init(|| Mutex::new(Vec::new()));
     if !force_refresh {
@@ -3893,6 +4274,67 @@ pub fn launch_app(target_id: &str, target_name: &str) -> bool {
         if !app.aumid.is_empty() {
             return open_uri_via_shell(&format!(r"shell:AppsFolder\{}", app.aumid));
         }
+    }
+    false
+}
+
+/// Launches or focuses an app matched by Mode Ask Spotlight (instant local execution, zero AI).
+pub fn launch_spotlight_target(key: &str, app_id: Option<&str>, display_name: &str) -> bool {
+    if let Some(id) = app_id.filter(|s| !s.trim().is_empty()) {
+        if launch_app(id, display_name) {
+            return true;
+        }
+    }
+    let k = key.trim().to_lowercase();
+    // Built-in Windows fast-path tools
+    let builtin: Option<&str> = match k.as_str() {
+        "notepad" => Some("notepad.exe"),
+        "kalkulator" | "calc" => Some("calc.exe"),
+        "explorer" => Some("explorer.exe"),
+        "paint" => Some("mspaint.exe"),
+        "taskmgr" => Some("taskmgr.exe"),
+        "pengaturan" | "settings" => Some("ms-settings:"),
+        "cmd" => Some("cmd.exe"),
+        "powershell" => Some("powershell.exe"),
+        "terminal" => Some("wt.exe"),
+        _ => None,
+    };
+    if let Some(target) = builtin {
+        if open_uri_via_shell(target) {
+            return true;
+        }
+    }
+
+    // Match against installed Windows AppsFolder / Start Menu shortcuts
+    let terms = crate::logic::intent::app_search_terms(&k);
+    let apps = list_installed_apps(false);
+    let mut best: Option<(i32, String, String)> = None;
+    for a in &apps {
+        let name_low = a.name.to_lowercase();
+        for t in &terms {
+            let tier = if name_low == *t {
+                3
+            } else if name_low.starts_with(t) {
+                2
+            } else if name_low.contains(t) {
+                1
+            } else {
+                0
+            };
+            if tier > 0 && best.as_ref().map(|b| tier > b.0).unwrap_or(true) {
+                best = Some((tier, a.id.clone(), a.name.clone()));
+            }
+        }
+    }
+    if let Some((_, id, name)) = best {
+        if launch_app(&id, &name) {
+            return true;
+        }
+    }
+
+    // Fallback for web-first apps (YouTube, Gmail, GitHub, ChatGPT, Claude, etc.)
+    if let Some(url) = crate::logic::intent::web_url_for(&k) {
+        return open_uri_via_shell(url);
     }
     false
 }
@@ -5058,7 +5500,7 @@ pub fn detect_meeting_link(text: &str) -> Option<MeetingLink> {
     static PWD_RE: OnceLock<regex::Regex> = OnceLock::new();
 
     let meet_re = MEET_RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)https?://meet\.google\.com/([a-z]{3}-[a-z]{4}-[a-z]{3})(?:[^\s\x22<>]*)?").unwrap()
+        regex::Regex::new(r"(?i)https?://meet\.google\.com/([a-z]{3}-[a-z]{4}-[a-z]{3}|lookup/[a-z0-9_-]{6,})(?:[^\s\x22<>]*)?").unwrap()
     });
     if let Some(cap) = meet_re.captures(trimmed) {
         let raw_url = cap[0].trim_end_matches(&['.', ',', ';', ')', ']', '"', '\''][..]);
@@ -5071,7 +5513,7 @@ pub fn detect_meeting_link(text: &str) -> Option<MeetingLink> {
     }
 
     let zoom_re = ZOOM_RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)https?://(?:[a-z0-9-]+\.)?zoom\.us/(?:j|my|wc/join)/([^\s\x22<>?]+)(?:\?([^\s\x22<>]*))?").unwrap()
+        regex::Regex::new(r"(?i)https?://(?:[a-z0-9-]+\.)?zoom\.us/(?:j|w|s|my|wc/join)/([^\s\x22<>?]+)(?:\?([^\s\x22<>]*))?").unwrap()
     });
     if let Some(cap) = zoom_re.captures(trimmed) {
         let raw_url = cap[0].trim_end_matches(&['.', ',', ';', ')', ']', '"', '\''][..]);
@@ -5095,7 +5537,10 @@ pub fn detect_meeting_link(text: &str) -> Option<MeetingLink> {
     }
 
     let teams_re = TEAMS_RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)https?://teams\.(?:microsoft|live)\.com/l/meetup-join/[^\s\x22<>]+").unwrap()
+        regex::Regex::new(
+            r"(?i)https?://teams\.(?:microsoft|live)\.com/(?:l/meetup-join|meet|dl/launcher)/[^\s\x22<>]+",
+        )
+        .unwrap()
     });
     if let Some(m) = teams_re.find(trimmed) {
         let raw_url = m
@@ -5114,8 +5559,18 @@ pub fn detect_meeting_link(text: &str) -> Option<MeetingLink> {
 
 fn has_protocol_handler(scheme: &str) -> bool {
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, KEY_READ,
     };
+    let hkcr_sub = to_wide(scheme);
+    let mut hk_root: HKEY = std::ptr::null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, hkcr_sub.as_ptr(), 0, KEY_READ, &mut hk_root) }
+        == 0
+        && !hk_root.is_null()
+    {
+        unsafe { RegCloseKey(hk_root) };
+        return true;
+    }
     let sub = to_wide(&format!(r"Software\Classes\{}", scheme));
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         let mut hk: HKEY = std::ptr::null_mut();
@@ -5136,6 +5591,7 @@ pub fn is_zoom_installed() -> bool {
         ("APPDATA", r"Zoom\bin\Zoom.exe"),
         ("LOCALAPPDATA", r"Zoom\bin\Zoom.exe"),
         ("ProgramFiles", r"Zoom\bin\Zoom.exe"),
+        ("ProgramFiles(x86)", r"Zoom\bin\Zoom.exe"),
     ] {
         if let Ok(base) = std::env::var(var) {
             if Path::new(&base).join(rel).exists() {
@@ -5162,7 +5618,9 @@ pub fn is_teams_installed() -> bool {
 
 pub async fn join_meeting_smart(link: MeetingLink) -> Value {
     match link.provider {
+        // Google Meet always opens directly in a new browser tab
         MeetingProvider::GoogleMeet => open_url_in_active_browser(&link.url, false).await,
+        // Zoom: check desktop app first -> zoommtg:// direct launch, else fallback to browser
         MeetingProvider::Zoom => {
             if is_zoom_installed()
                 && !link.code.is_empty()
@@ -5178,6 +5636,7 @@ pub async fn join_meeting_smart(link: MeetingLink) -> Value {
             }
             open_url_in_active_browser(&link.url, false).await
         }
+        // Teams: check desktop app first -> msteams:// direct launch, else fallback to browser
         MeetingProvider::Teams => {
             if is_teams_installed() {
                 let uri = if link.url.starts_with("https://") {
@@ -5244,6 +5703,7 @@ pub fn poll_voip_call_window() -> Option<NotifPayload> {
             "msedge",
             "firefox",
             "brave",
+            "ardia",
         ]
         .iter()
         .any(|s| stem_low.contains(s));
@@ -5725,6 +6185,24 @@ mod tests {
 
         let teams = detect_meeting_link("https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0").unwrap();
         assert_eq!(teams.provider, MeetingProvider::Teams);
+
+        let teams_modern = detect_meeting_link(
+            "kelas manpro https://teams.microsoft.com/meet/448844875919974?p=5QvYXLaKkmprW4nE77",
+        )
+        .unwrap();
+        assert_eq!(teams_modern.provider, MeetingProvider::Teams);
+        assert_eq!(
+            teams_modern.url,
+            "https://teams.microsoft.com/meet/448844875919974?p=5QvYXLaKkmprW4nE77"
+        );
+
+        let teams_live = detect_meeting_link("https://teams.live.com/meet/938271625").unwrap();
+        assert_eq!(teams_live.provider, MeetingProvider::Teams);
+
+        let zoom_w = detect_meeting_link("https://us05web.zoom.us/w/98765432100?pwd=Ab12").unwrap();
+        assert_eq!(zoom_w.provider, MeetingProvider::Zoom);
+        assert_eq!(zoom_w.code, "98765432100");
+        assert_eq!(zoom_w.pwd, "Ab12");
     }
 
     #[test]
@@ -5882,6 +6360,12 @@ mod tests {
         assert!(zapfast_is_search_name("search chats"));
         assert!(!zapfast_is_search_name("ketik pesan"));
         assert!(!zapfast_is_search_name("type a message"));
+        assert!(!zapfast_is_search_name("cari pesan"));
+        assert!(!zapfast_is_search_name("search messages"));
+        assert!(!zapfast_is_search_name("cari dokumen"));
+        assert!(zapfast_is_in_chat_search_name("cari pesan"));
+        assert!(zapfast_is_in_chat_search_name("Cari dokumen dalam chat"));
+        assert!(zapfast_is_in_chat_search_name("Search messages"));
 
         let win = RECT {
             left: 100,
@@ -5910,6 +6394,24 @@ mod tests {
         assert_eq!(zapfast_pane_role(sidebar_item, win), ZapFastPane::LeftSidebar);
         assert_eq!(zapfast_pane_role(chat_header, win), ZapFastPane::ChatHeader);
         assert_eq!(zapfast_pane_role(composer, win), ZapFastPane::ChatComposerZone);
+
+        // Adaptive sidebar tolerance when ZapFast window is resized narrower (~800px wide)
+        let narrow_win = RECT {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 700,
+        };
+        let wide_sidebar_row = RECT {
+            left: 12,
+            top: 180,
+            right: 410,
+            bottom: 240,
+        };
+        assert_eq!(
+            zapfast_pane_role(wide_sidebar_row, narrow_win),
+            ZapFastPane::LeftSidebar
+        );
 
         let vars = vec!["fikar".to_string()];
         assert!(zapfast_text_matches_contact("Fikar", &vars));

@@ -224,3 +224,167 @@ pub fn rename_screenshot(path: &str, new_name: &str) -> Result<String, String> {
         .map_err(|e| format!("Failed to rename screenshot: {}", e))?;
     Ok(strip_verbatim_prefix(new_path).to_string_lossy().to_string())
 }
+
+pub(crate) fn bgra_to_rgb_pixels(bgra: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity((bgra.len() / 4) * 3);
+    for px in bgra.chunks_exact(4) {
+        rgb.push(px[2]);
+        rgb.push(px[1]);
+        rgb.push(px[0]);
+    }
+    rgb
+}
+
+fn prune_old_screen_ai_files(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = p.file_name()?.to_str()?;
+            if name.starts_with("screen-ai-") && name.ends_with(".png") {
+                let mt = e
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some((mt, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if files.len() <= keep {
+        return;
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in files.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Captures the active monitor silently via Win32 GDI `BitBlt(..., SRCCOPY)` (without `CAPTUREBLT`,
+/// zero screen flash/overlay) and saves a crisp PNG under `%APPDATA%\SelaBar\cache\` so `ScreenshotWatcher`
+/// never fires a duplicate Capture card.
+pub fn capture_fullscreen_silent() -> Result<(String, u64), String> {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC,
+        GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        SRCCOPY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    let (mon_x, mon_y, mon_w, mon_h) = unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !hmon.0.is_null() && GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            let r = mi.rcMonitor;
+            (r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1))
+        } else {
+            (
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN).max(1),
+                GetSystemMetrics(SM_CYSCREEN).max(1),
+            )
+        }
+    };
+
+    let bgra_bytes = unsafe {
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return Err("GetDC(None) gagal".to_string());
+        }
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            let _ = ReleaseDC(None, screen_dc);
+            return Err("CreateCompatibleDC gagal".to_string());
+        }
+
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: mon_w,
+            biHeight: -mon_h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bmp_res = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0);
+        let Ok(bmp) = bmp_res else {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return Err("CreateDIBSection gagal".to_string());
+        };
+        let old = SelectObject(mem_dc, bmp.into());
+        let blit_res = BitBlt(
+            mem_dc,
+            0,
+            0,
+            mon_w,
+            mon_h,
+            Some(screen_dc),
+            mon_x,
+            mon_y,
+            SRCCOPY,
+        );
+
+        let copied = if blit_res.is_ok() && !bits.is_null() {
+            let byte_len = (mon_w as usize) * (mon_h as usize) * 4;
+            let slice = std::slice::from_raw_parts(bits as *const u8, byte_len);
+            Ok(bgra_to_rgb_pixels(slice))
+        } else {
+            Err("BitBlt gagal menangkap layar".to_string())
+        };
+
+        let _ = SelectObject(mem_dc, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+        copied?
+    };
+
+    let img = image::RgbImage::from_raw(mon_w as u32, mon_h as u32, bgra_bytes)
+        .ok_or_else(|| "Buffer RGB layar tidak valid".to_string())?;
+
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    let cache_dir = PathBuf::from(&app_data).join("SelaBar").join("cache");
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("Gagal membuat folder cache layar: {}", e))?;
+    prune_old_screen_ai_files(&cache_dir, 4);
+
+    let file_path = cache_dir.join(format!("screen-ai-{}.png", crate::state::now_unix_ms()));
+    img.save_with_format(&file_path, image::ImageFormat::Png)
+        .map_err(|e| format!("Gagal menyimpan PNG layar: {}", e))?;
+
+    let size_bytes = file_path.metadata().map(|m| m.len()).unwrap_or(0);
+    Ok((
+        strip_verbatim_prefix(file_path).to_string_lossy().to_string(),
+        size_bytes,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bgra_to_rgb_swaps_channels_correctly() {
+        let bgra = vec![10u8, 20, 30, 255, 1, 2, 3, 128];
+        let rgb = super::bgra_to_rgb_pixels(&bgra);
+        assert_eq!(rgb, vec![30, 20, 10, 3, 2, 1]);
+    }
+}

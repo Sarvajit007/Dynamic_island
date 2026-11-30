@@ -1,18 +1,21 @@
 use crate::backend::clipboard::{AttachmentKind, PastedAttachment};
+use crate::backend::store::StoreManager;
 use crate::backend::{approval_gate, lrc, smtc, system, ui_auto, win, BackendServices};
 use crate::events::{
-    ApprovalRequest, PttMode, ScheduleProposal, StepProgress, UiEvent, VoiceStepStatus,
+    ApprovalRequest, PttMode, ScheduleProposal, StepProgress, UiEvent, UiSender, VoiceStepStatus,
 };
 use crate::logic::ask;
 use crate::logic::intent::{
     app_search_terms, parse_local_action, web_url_for, Intent, TimeRef,
 };
 use crate::logic::router::{
-    agent_step, build_agent_system_prompt, clean_markdown, convo_recent, convo_remember,
-    convo_remember_with_cmd, summarize_tool_result, ActionPlan, PlanStep, RouterSurface,
+    agent_step, build_agent_system_prompt, clean_markdown, convo_recent_for_session,
+    convo_remember_in_session, get_session_interrupted, set_session_interrupted,
+    summarize_tool_result, ActionPlan, PlanStep, RouterSurface,
 };
 use crate::state::{
-    now_unix_ms, CalendarEvent, ClipboardEntry, FileHit, NotifEntry, ReminderItem, TodoItem,
+    now_unix_ms, CalendarEvent, ClipboardEntry, FileHit, InterruptedCheckpoint, InterruptedStep,
+    NotifEntry, ReminderItem, TodoItem,
 };
 use crate::voice::vad::{normalize_audio, trim_silence, VadFinishReason};
 use crate::voice::whisper::transcribe_samples;
@@ -1934,8 +1937,8 @@ async fn build_user_message_with_attachments(
                 AttachmentKind::Image => {
                     if imgs.len() < 4 {
                         if let Ok(img) = image::open(&att.path) {
-                            let scaled = if img.width() > 1280 || img.height() > 1280 {
-                                img.resize(1280, 1280, image::imageops::FilterType::Triangle)
+                            let scaled = if img.width() > 1536 || img.height() > 1536 {
+                                img.resize(1536, 1536, image::imageops::FilterType::Triangle)
                             } else {
                                 img
                             };
@@ -1951,7 +1954,7 @@ async fn build_user_message_with_attachments(
                     }
                     if let Some(eng) = ocr_opt.as_ref() {
                         if let Ok(ocr_raw) = eng.recognize_file(&att.path) {
-                            let clean_ocr: String = ocr_raw.trim().chars().take(2000).collect();
+                            let clean_ocr: String = ocr_raw.trim().chars().take(3500).collect();
                             if !clean_ocr.is_empty() {
                                 lines.push(format!("  [OCR {}]: {}", att.name, clean_ocr));
                             }
@@ -2006,13 +2009,152 @@ async fn build_user_message_with_attachments(
     (json!({ "role": "user", "content": parts }), plain_text, true)
 }
 
+fn compact_step_summary(s: &str, max_chars: usize) -> String {
+    let flat: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = flat.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}...", head.trim_end())
+    } else {
+        head
+    }
+}
+
+fn surface_label(surface: RouterSurface) -> &'static str {
+    match surface {
+        RouterSurface::General => "ask",
+        RouterSurface::Conversation => "chat",
+        RouterSurface::Voice => "voice",
+    }
+}
+
+pub fn is_continue_prompt(text: &str) -> bool {
+    let norm: String = text
+        .trim()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+        .collect();
+    let clean: String = norm.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        clean.as_str(),
+        "lanjut"
+            | "lanjutin"
+            | "lanjutkan"
+            | "teruskan"
+            | "terusin"
+            | "ulang"
+            | "ulangi"
+            | "coba lagi"
+            | "resume"
+            | "continue"
+            | "retry"
+            | "sambung"
+            | "sambungin"
+    ) || clean.starts_with("lanjut ")
+        || clean.starts_with("lanjutin ")
+        || clean.starts_with("lanjutkan ")
+        || clean.starts_with("teruskan ")
+        || clean.starts_with("coba lagi ")
+}
+
+pub fn format_interrupted_context(cp: &InterruptedCheckpoint) -> String {
+    let mut lines = vec![
+        "[KONTEKS EKSEKUSI TERHENTI SEBELUMNYA]".to_string(),
+        format!("Prompt awal: {}", cp.original_prompt.trim()),
+    ];
+    if !cp.surface.trim().is_empty() {
+        lines.push(format!("Surface: {}", cp.surface.trim()));
+    }
+    lines.push(format!("Alasan terhenti/gagal: {}", cp.reason.trim()));
+    lines.push("Langkah yang sudah dijalankan:".to_string());
+    if cp.steps.is_empty() {
+        lines.push("- (belum ada tool yang sempat dijalankan)".to_string());
+    } else {
+        let start = cp.steps.len().saturating_sub(8);
+        for st in &cp.steps[start..] {
+            let status = if st.ok { "OK" } else { "GAGAL" };
+            let args_part = if st.args.trim().is_empty() {
+                String::new()
+            } else {
+                format!("({})", st.args.trim())
+            };
+            lines.push(format!(
+                "- [{}] {}{} -> {}",
+                status,
+                st.tool.trim(),
+                args_part,
+                st.summary.trim()
+            ));
+        }
+    }
+    if !cp.partial_note.trim().is_empty() {
+        lines.push(format!("Catatan parsial: {}", cp.partial_note.trim()));
+    }
+    lines.push(
+        "ATURAN LANJUTKAN: Jika pesan user meminta melanjutkan ('lanjut', 'lanjutin', 'teruskan', 'coba lagi', dsb.) atau masih melanjutkan tugas di atas, LANJUTKAN dari langkah yang gagal atau belum selesai dengan memanfaatkan konteks di atas (jangan ulangi langkah [OK] dari awal kecuali perlu, dan jika tool sebelumnya gagal pada URL/argumen yang sama — mis. diblokir anti-bot — gunakan strategi atau sumber alternatif seperti web_search atau pendekatan lain). Jika user menanyakan topik baru yang sama sekali berbeda, fokus pada permintaan baru user."
+            .to_string(),
+    );
+    lines.join("\n")
+}
+
+struct RunCheckpointGuard {
+    store: StoreManager,
+    ui: UiSender,
+    session_id: String,
+    surface_label: String,
+    original_prompt: String,
+    cancel: Option<Arc<AtomicBool>>,
+    steps: Vec<InterruptedStep>,
+    failure_reason: Option<String>,
+    partial_note: String,
+    finished_ok: bool,
+}
+
+impl Drop for RunCheckpointGuard {
+    fn drop(&mut self) {
+        if self.finished_ok {
+            set_session_interrupted(
+                &self.store,
+                Some(&self.ui),
+                Some(&self.session_id),
+                None,
+            );
+            return;
+        }
+        let reason = if is_cancelled(&self.cancel) {
+            self.failure_reason
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Dihentikan oleh pengguna (Stop)".to_string())
+        } else if let Some(r) = self.failure_reason.as_ref().filter(|s| !s.trim().is_empty()) {
+            r.clone()
+        } else {
+            "Eksekusi terhenti di tengah jalan".to_string()
+        };
+        let cp = InterruptedCheckpoint {
+            original_prompt: self.original_prompt.clone(),
+            reason,
+            at: now_unix_ms(),
+            surface: self.surface_label.clone(),
+            steps: self.steps.clone(),
+            partial_note: self.partial_note.clone(),
+        };
+        set_session_interrupted(
+            &self.store,
+            Some(&self.ui),
+            Some(&self.session_id),
+            Some(cp),
+        );
+    }
+}
+
 pub async fn handle_text_command_detailed(
     svc: &BackendServices,
     text: &str,
     silent: bool,
     surface: RouterSurface,
 ) -> ExecutionOutput {
-    execute_command_inner(svc, text, &[], silent, surface, None, None).await
+    execute_command_inner(svc, text, &[], silent, surface, None, None, None).await
 }
 
 pub async fn handle_text_command_with_attachments(
@@ -2022,7 +2164,19 @@ pub async fn handle_text_command_with_attachments(
     silent: bool,
     surface: RouterSurface,
 ) -> ExecutionOutput {
-    execute_command_inner(svc, text, attachments, silent, surface, None, None).await
+    execute_command_inner(svc, text, attachments, silent, surface, None, None, None).await
+}
+
+pub async fn handle_text_command_for_session(
+    svc: &BackendServices,
+    text: &str,
+    attachments: &[PastedAttachment],
+    silent: bool,
+    surface: RouterSurface,
+    session_id: Option<String>,
+    cancel: Option<Arc<AtomicBool>>,
+) -> ExecutionOutput {
+    execute_command_inner(svc, text, attachments, silent, surface, None, session_id, cancel).await
 }
 
 pub async fn run_ask_harness(svc: &BackendServices, run_id: u64, text: &str) {
@@ -2054,6 +2208,7 @@ pub async fn run_ask_harness_with_attachments(
     if effective_prompt.is_empty() || is_cancelled(&cancel) {
         return;
     }
+    let session_id = crate::logic::router::active_session_id(&svc.store);
     let out = execute_command_inner(
         svc,
         &effective_prompt,
@@ -2061,6 +2216,7 @@ pub async fn run_ask_harness_with_attachments(
         true,
         RouterSurface::General,
         Some(run_id),
+        Some(session_id.clone()),
         cancel.clone(),
     )
     .await;
@@ -2075,10 +2231,19 @@ pub async fn run_ask_harness_with_attachments(
             let sum = format_attachment_summary(attachments);
             format!("{} {}", sum, effective_prompt).trim().to_string()
         };
-        convo_remember(&svc.store, Some(&svc.ui), "user", &user_log);
-        convo_remember_with_cmd(
+        convo_remember_in_session(
             &svc.store,
             Some(&svc.ui),
+            Some(&session_id),
+            "user",
+            &user_log,
+            "",
+            None,
+        );
+        convo_remember_in_session(
+            &svc.store,
+            Some(&svc.ui),
+            Some(&session_id),
             "assistant",
             &out.text,
             &out.cmd,
@@ -2114,6 +2279,7 @@ async fn execute_command_inner(
     silent: bool,
     surface: RouterSurface,
     ask_run_id: Option<u64>,
+    session_id: Option<String>,
     cancel: Option<Arc<AtomicBool>>,
 ) -> ExecutionOutput {
     let trimmed = text.trim();
@@ -2132,7 +2298,17 @@ async fn execute_command_inner(
         }
     }
 
-    handle_ai_text_internal(svc, trimmed, attachments, silent, surface, ask_run_id, cancel).await
+    handle_ai_text_internal(
+        svc,
+        trimmed,
+        attachments,
+        silent,
+        surface,
+        ask_run_id,
+        session_id,
+        cancel,
+    )
+    .await
 }
 
 async fn try_local_voice_instant(
@@ -2194,9 +2370,21 @@ async fn run_agent_loop(
     silent: bool,
     surface: RouterSurface,
     ask_run_id: Option<u64>,
+    session_id: Option<String>,
     cancel: Option<Arc<AtomicBool>>,
 ) -> ExecutionOutput {
-    let sys_prompt = build_agent_system_prompt(&svc.store, surface);
+    let active_sid = session_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| crate::logic::router::active_session_id(&svc.store));
+    let prior_cp = get_session_interrupted(&svc.store, Some(&active_sid));
+    let continuing = prior_cp.is_some() && is_continue_prompt(text);
+
+    let mut sys_prompt = build_agent_system_prompt(&svc.store, surface);
+    if let Some(ref cp) = prior_cp {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&format_interrupted_context(cp));
+    }
+
     let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": sys_prompt })];
     let sum = format_attachment_summary(attachments);
     let dedup_str = if sum.is_empty() {
@@ -2204,7 +2392,7 @@ async fn run_agent_loop(
     } else {
         format!("{} {}", sum, text.trim()).trim().to_string()
     };
-    for entry in convo_recent(&svc.store, 8) {
+    for entry in convo_recent_for_session(&svc.store, Some(&active_sid), 8) {
         if entry.role == "user" && (entry.text.trim() == text.trim() || entry.text.trim() == dedup_str) {
             continue;
         }
@@ -2213,6 +2401,41 @@ async fn run_agent_loop(
     let (user_msg, plain_fallback, used_images) =
         build_user_message_with_attachments(svc, text, attachments).await;
     messages.push(user_msg);
+
+    let seed_prompt = if continuing {
+        prior_cp
+            .as_ref()
+            .map(|c| c.original_prompt.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| dedup_str.clone())
+    } else {
+        dedup_str.clone()
+    };
+    let mut seed_steps = if continuing {
+        prior_cp
+            .as_ref()
+            .map(|c| c.steps.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if seed_steps.len() > 8 {
+        let excess = seed_steps.len() - 8;
+        seed_steps.drain(..excess);
+    }
+
+    let mut guard = RunCheckpointGuard {
+        store: svc.store.clone(),
+        ui: svc.ui.clone(),
+        session_id: active_sid.clone(),
+        surface_label: surface_label(surface).to_string(),
+        original_prompt: seed_prompt,
+        cancel: cancel.clone(),
+        steps: seed_steps,
+        failure_reason: None,
+        partial_note: String::new(),
+        finished_ok: false,
+    };
 
     let mut executed_cmds: Vec<String> = Vec::new();
     let mut last_ok: Option<bool> = None;
@@ -2255,6 +2478,8 @@ async fn run_agent_loop(
             if is_cancelled(&cancel) {
                 return cancelled_output();
             }
+            guard.failure_reason = Some(err.clone());
+            guard.partial_note = executed_cmds.join(" -> ");
             if !(surface == RouterSurface::Voice && is_router_unavailable_err(&err)) {
                 say_if_enabled_cancellable(svc, silent, &cancel, &err);
                 if surface == RouterSurface::Voice {
@@ -2279,6 +2504,7 @@ async fn run_agent_loop(
             if is_cancelled(&cancel) {
                 return cancelled_output();
             }
+            guard.finished_ok = true;
             let final_text = clean_markdown(&turn_res.content);
             say_if_enabled_cancellable(svc, silent, &cancel, &final_text);
             if surface == RouterSurface::Voice {
@@ -2357,6 +2583,16 @@ async fn run_agent_loop(
                     voice_steps[v_idx].state = StepProgress::Failed;
                     executed_cmds.push(label.clone());
                     last_ok = Some(false);
+                    guard.steps.push(InterruptedStep {
+                        tool: tc.name.clone(),
+                        args: compact_step_summary(&Value::Object(tc.args.clone()).to_string(), 140),
+                        summary: "Dibatalkan/ditolak pengguna".to_string(),
+                        ok: false,
+                    });
+                    if guard.steps.len() > 8 {
+                        let excess = guard.steps.len() - 8;
+                        guard.steps.drain(..excess);
+                    }
                     if let Some(rid) = ask_run_id {
                         svc.ui.send(UiEvent::AskHarnessStep {
                             run_id: rid,
@@ -2408,11 +2644,32 @@ async fn run_agent_loop(
                 set_voice_ui_if_active(svc, &cancel, "Menjalankan...", &label, Some(voice_steps.clone()));
             }
 
+            let args_preview =
+                compact_step_summary(&Value::Object(tc.args.clone()).to_string(), 140);
+            let step_idx = guard.steps.len();
+            guard.steps.push(InterruptedStep {
+                tool: tc.name.clone(),
+                args: args_preview,
+                summary: "Terhenti saat langkah ini sedang berjalan".to_string(),
+                ok: false,
+            });
             let exec_res = execute_tool_ext(svc, &tc.name, &tc.args, false, cancel.clone()).await;
+            let ok = exec_res.is_ok();
+            let step_sum = match &exec_res {
+                Ok(s) => compact_step_summary(s, 280),
+                Err(e) => compact_step_summary(e, 280),
+            };
+            if let Some(st) = guard.steps.get_mut(step_idx) {
+                st.summary = step_sum;
+                st.ok = ok;
+            }
+            if guard.steps.len() > 8 {
+                let excess = guard.steps.len() - 8;
+                guard.steps.drain(..excess);
+            }
             if is_cancelled(&cancel) {
                 return cancelled_output();
             }
-            let ok = exec_res.is_ok();
             voice_steps[v_idx].state = if ok {
                 StepProgress::Done
             } else {
@@ -2501,19 +2758,26 @@ async fn run_agent_loop(
     if is_cancelled(&cancel) {
         return cancelled_output();
     }
+    let mut synth_failed = false;
     let out = if !synth.content.trim().is_empty() {
         clean_markdown(&synth.content)
     } else if let Some(err) = synth.error {
+        synth_failed = true;
+        guard.failure_reason = Some(err.clone());
+        guard.partial_note = executed_cmds.join(" -> ");
         err
     } else {
         "Selesai menjalankan perintah.".to_string()
     };
+    if !synth_failed {
+        guard.finished_ok = true;
+    }
     say_if_enabled_cancellable(svc, silent, &cancel, &out);
     if surface == RouterSurface::Voice {
         set_voice_ui_if_active(
             svc,
             &cancel,
-            "Selesai",
+            if synth_failed { "Gagal" } else { "Selesai" },
             &out,
             if voice_steps.is_empty() { None } else { Some(voice_steps) },
         );
@@ -2521,8 +2785,12 @@ async fn run_agent_loop(
     ExecutionOutput {
         text: out,
         cmd: executed_cmds.join(" && "),
-        cmd_ok: last_ok.or(Some(true)),
-        ok: last_ok.unwrap_or(true),
+        cmd_ok: last_ok.or(Some(!synth_failed)),
+        ok: if synth_failed {
+            false
+        } else {
+            last_ok.unwrap_or(true)
+        },
     }
 }
 
@@ -2533,16 +2801,28 @@ async fn handle_ai_text_internal(
     silent: bool,
     surface: RouterSurface,
     ask_run_id: Option<u64>,
+    session_id: Option<String>,
     cancel: Option<Arc<AtomicBool>>,
 ) -> ExecutionOutput {
     if is_cancelled(&cancel) {
         return cancelled_output();
     }
+    let sid = session_id.unwrap_or_else(|| crate::logic::router::active_session_id(&svc.store));
     if surface == RouterSurface::Voice {
         set_voice_ui_if_active(svc, &cancel, "Menjawab", text, None);
     }
 
-    let mut res = run_agent_loop(svc, text, attachments, silent, surface, ask_run_id, cancel.clone()).await;
+    let mut res = run_agent_loop(
+        svc,
+        text,
+        attachments,
+        silent,
+        surface,
+        ask_run_id,
+        Some(sid.clone()),
+        cancel.clone(),
+    )
+    .await;
     if is_cancelled(&cancel) {
         return cancelled_output();
     }
@@ -2555,10 +2835,11 @@ async fn handle_ai_text_internal(
         }
     }
     if surface == RouterSurface::Voice && !res.text.trim().is_empty() {
-        convo_remember(&svc.store, Some(&svc.ui), "user", text);
-        convo_remember_with_cmd(
+        convo_remember_in_session(&svc.store, Some(&svc.ui), Some(&sid), "user", text, "", None);
+        convo_remember_in_session(
             &svc.store,
             Some(&svc.ui),
+            Some(&sid),
             "assistant",
             &res.text,
             &res.cmd,
@@ -3015,6 +3296,7 @@ fn start_voice_session_turn(
                             false,
                             RouterSurface::Voice,
                             None,
+                            None,
                             Some(Arc::clone(&cancel_task)),
                         )
                         .await
@@ -3297,5 +3579,34 @@ mod tests {
         assert!(old_c.len() < 200);
         assert!(rec_c.contains("Quiz Page 2"));
         assert!(rec_c.len() > 800);
+    }
+
+    #[test]
+    fn format_interrupted_context_preserves_steps_and_reason() {
+        use crate::state::{InterruptedCheckpoint, InterruptedStep};
+        let cp = InterruptedCheckpoint {
+            original_prompt: "cari harga laptop Lenovo di blibli".to_string(),
+            reason: "Semua provider AI gagal".to_string(),
+            at: 123456,
+            surface: "ask".to_string(),
+            steps: vec![
+                InterruptedStep {
+                    tool: "web_fetch".to_string(),
+                    args: "{\"url\":\"https://blibli.com\"}".to_string(),
+                    summary: "HTTP 403 Forbidden".to_string(),
+                    ok: false,
+                },
+            ],
+            partial_note: "fetch blibli".to_string(),
+        };
+        let out = super::format_interrupted_context(&cp);
+        assert!(out.contains("cari harga laptop Lenovo di blibli"));
+        assert!(out.contains("Semua provider AI gagal"));
+        assert!(out.contains("web_fetch"));
+        assert!(out.contains("HTTP 403 Forbidden"));
+        assert!(out.contains("ATURAN LANJUTKAN"));
+        assert!(super::is_continue_prompt("lanjutin"));
+        assert!(super::is_continue_prompt("Coba lagi dong"));
+        assert!(!super::is_continue_prompt("cek cuaca jakarta"));
     }
 }

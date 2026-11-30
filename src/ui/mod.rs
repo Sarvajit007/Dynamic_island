@@ -19,8 +19,8 @@ use std::collections::{HashSet, VecDeque};
 use crate::logic::executor;
 use crate::logic::lyrics::LyricsState;
 use crate::state::{
-    now_unix_ms, CalendarEvent, ClipboardEntry, ConvoEntry, FileHit, FocusLogEntry, NotifEntry,
-    ReminderItem, Settings, TodoItem,
+    now_unix_ms, CalendarEvent, ChatSession, ClipboardEntry, ConvoEntry, FileHit, FocusLogEntry,
+    InterruptedCheckpoint, NotifEntry, ReminderItem, Settings, TodoItem,
 };
 use closed_strip::{draw_closed_strip, target_closed_width, ClosedStripState, HardwareMoment};
 use companion::{CompanionRenderer, CompanionState};
@@ -37,7 +37,7 @@ use tabs::home::{
 use tabs::music::{draw_music, target_music_size, MusicTabState};
 use tabs::notifs::{draw_notifs, NotifsTabState};
 use tabs::settings::{draw_settings, SettingsSection, SettingsTabState};
-use top_bar::{draw_top_bar, ActiveTab};
+use top_bar::{draw_island_bottom_bar, draw_top_bar, ActiveTab};
 use widgets::{draw_tooltip, HitRegistry, UiInput};
 use window::{FrameDirectives, UiApp};
 
@@ -84,6 +84,8 @@ pub struct NotchApp {
     pins: Vec<String>,
     shelf: Vec<String>,
     search_hits: Vec<FileHit>,
+    chat_sessions: Vec<ChatSession>,
+    active_session_id: String,
     convo: Vec<ConvoEntry>,
     notifs: Vec<NotifEntry>,
     focus_log: Vec<FocusLogEntry>,
@@ -118,6 +120,11 @@ pub struct NotchApp {
     // Shell navigation & interaction state
     active_tab: ActiveTab,
     tb_indicator_x: f32,
+    island_bar_reveal: f32,
+    island_dock_open: bool,
+    swipe_accum_x: f32,
+    swipe_cooldown_until_ms: u64,
+    swipe_dots_until_ms: u64,
     tab_fade_start_ms: u64,
     prev_rendered_tab: Option<ActiveTab>,
     is_open: bool,
@@ -146,6 +153,7 @@ pub struct NotchApp {
     // Spring geometry
     sp_w: Spring,
     sp_h: Spring,
+    sp_y: Spring,
     sp_br: Spring,
     sp_ear: Spring,
 
@@ -179,7 +187,10 @@ impl NotchApp {
         let shelf = serde_json::from_value(svc.store.get("shelf")).unwrap_or_default();
         let search_hits =
             serde_json::from_value(svc.store.get("dnSearchResults")).unwrap_or_default();
-        let convo = serde_json::from_value(svc.store.get("dnConvo")).unwrap_or_default();
+        let chat_sessions = crate::logic::router::sessions_load(&svc.store);
+        let active_session_id = crate::logic::router::active_session_id(&svc.store);
+        let convo =
+            crate::logic::router::convo_load_for_session(&svc.store, Some(&active_session_id));
         let notifs = serde_json::from_value(svc.store.get("dnNotifList")).unwrap_or_default();
         let focus_log = serde_json::from_value(svc.store.get("focusLog")).unwrap_or_default();
         let custom_photo = svc
@@ -195,6 +206,7 @@ impl NotchApp {
         display::set_notch_ui_scale(settings.notch_scale());
         svc.voice.set_voice_preference(&settings.tts_voice);
 
+        let init_island = settings.is_island();
         Self {
             svc,
             settings,
@@ -205,6 +217,8 @@ impl NotchApp {
             pins,
             shelf,
             search_hits,
+            chat_sessions,
+            active_session_id,
             convo,
             notifs,
             focus_log,
@@ -235,6 +249,11 @@ impl NotchApp {
             alerted_cal_agent: HashSet::new(),
             active_tab: ActiveTab::Glance,
             tb_indicator_x: 0.0,
+            island_bar_reveal: 0.0,
+            island_dock_open: false,
+            swipe_accum_x: 0.0,
+            swipe_cooldown_until_ms: 0,
+            swipe_dots_until_ms: 0,
             tab_fade_start_ms: 0,
             prev_rendered_tab: None,
             is_open: false,
@@ -257,10 +276,11 @@ impl NotchApp {
             focus_running: false,
             focus_remaining_sec: focus_total,
             focus_total_sec: focus_total,
-            sp_w: Spring::new(240.0),
+            sp_w: Spring::new(if init_island { 172.0 } else { 240.0 }),
             sp_h: Spring::new(30.0),
-            sp_br: Spring::new(14.0),
-            sp_ear: Spring::new(8.0),
+            sp_y: Spring::new(if init_island { 10.0 } else { 0.0 }),
+            sp_br: Spring::new(if init_island { 15.0 } else { 14.0 }),
+            sp_ear: Spring::new(if init_island { 0.0 } else { 8.0 }),
             hits: HitRegistry::new(),
             comp_renderer: CompanionRenderer::new(),
             comp_state: CompanionState::default(),
@@ -370,6 +390,14 @@ impl NotchApp {
             "dnSearchResults" => {
                 self.search_hits = serde_json::from_value(val.clone()).unwrap_or_default()
             }
+            "dnSessions" | "dnActiveSessionId" => {
+                self.chat_sessions = crate::logic::router::sessions_load(&self.svc.store);
+                self.active_session_id = crate::logic::router::active_session_id(&self.svc.store);
+                self.convo = crate::logic::router::convo_load_for_session(
+                    &self.svc.store,
+                    Some(&self.active_session_id),
+                );
+            }
             "dnConvo" => self.convo = serde_json::from_value(val.clone()).unwrap_or_default(),
             "dnNotifList" => {
                 self.notifs = serde_json::from_value(val.clone()).unwrap_or_default()
@@ -387,9 +415,22 @@ impl NotchApp {
         }
     }
 
+    fn active_interrupted(&self) -> Option<&InterruptedCheckpoint> {
+        self.chat_sessions
+            .iter()
+            .find(|s| s.id == self.active_session_id)
+            .or_else(|| self.chat_sessions.first())
+            .and_then(|s| s.interrupted.as_ref())
+    }
+
     fn tab_target_size(&self, d2d: &mut D2dEngine) -> (f32, f32) {
         if self.popup.is_active() {
-            return popup_target_size(&self.popup, &self.popup_state, d2d);
+            return popup_target_size(
+                &self.popup,
+                &self.popup_state,
+                self.active_interrupted().is_some(),
+                d2d,
+            );
         }
         match self.active_tab {
             ActiveTab::Glance => {
@@ -412,7 +453,7 @@ impl NotchApp {
                 &self.music_state,
             ),
             ActiveTab::Calendar => (520.0, 250.0),
-            ActiveTab::Conversation => (560.0, 292.0),
+            ActiveTab::Conversation => (560.0, 308.0),
             ActiveTab::Notifs => (430.0, 260.0),
             ActiveTab::Settings => (644.0, 370.0),
         }
@@ -1063,6 +1104,8 @@ impl UiApp for NotchApp {
             }
             UiEvent::HotkeyOpenChat => {
                 self.last_interaction_ms = now_ms;
+                self.voice_live = false;
+                self.svc.voice.cancel_all_voice();
                 self.popup = PopupState::None;
                 self.is_open = true;
                 self.active_tab = ActiveTab::Conversation;
@@ -1073,7 +1116,15 @@ impl UiApp for NotchApp {
             }
             UiEvent::HotkeyOpenAsk => {
                 self.last_interaction_ms = now_ms;
+                // Hard-stop any running or finishing Voice session so late STT/timeout events
+                // can never hijack Mode Ask while the user is typing.
+                self.voice_live = false;
+                self.svc.voice.cancel_all_voice();
                 self.svc.ask_ctrl.cancel_active(&self.svc.approval, &self.svc.pipe);
+                // Warm Spotlight installed-app index asynchronously so bare app lookups are instant.
+                self.svc.rt.spawn_blocking(|| {
+                    let _ = system::list_installed_apps(false);
+                });
                 self.popup_state.ask_input.clear();
                 self.popup_state.ask_input.multiline = true;
                 self.popup_state.ask_input.rich_paste = true;
@@ -1094,12 +1145,145 @@ impl UiApp for NotchApp {
                     inline_approval: None,
                 };
             }
+            UiEvent::HotkeyScreenAi => {
+                self.voice_live = false;
+                self.svc.voice.cancel_all_voice();
+                let u = self.svc.ui.clone();
+                self.svc.rt.spawn_blocking(move || {
+                    match crate::backend::screenshot::capture_fullscreen_silent() {
+                        Ok((path, size_bytes)) => {
+                            u.send(UiEvent::ScreenAiCaptured {
+                                ok: true,
+                                path,
+                                size_bytes,
+                                err: String::new(),
+                            });
+                        }
+                        Err(err) => {
+                            u.send(UiEvent::ScreenAiCaptured {
+                                ok: false,
+                                path: String::new(),
+                                size_bytes: 0,
+                                err,
+                            });
+                        }
+                    }
+                });
+            }
+            UiEvent::ScreenAiCaptured {
+                ok,
+                path,
+                size_bytes,
+                err,
+            } => {
+                self.last_interaction_ms = now_ms;
+                self.voice_live = false;
+                self.svc.voice.cancel_all_voice();
+                self.popup = PopupState::None;
+                self.hits.focused_input = None;
+                self.is_open = true;
+                self.active_tab = ActiveTab::Conversation;
+                self.convo_state.sessions_open = false;
+                self.convo_state.scroll_pending_bottom = true;
+                self.close_after_ms = None;
+
+                let target_sid = self.active_session_id.clone();
+                if !ok {
+                    crate::logic::router::convo_remember_in_session(
+                        &self.svc.store,
+                        Some(&self.svc.ui),
+                        Some(&target_sid),
+                        "assistant",
+                        &format!("Gagal mengambil tangkapan layar penuh: {}", err),
+                        "",
+                        Some(false),
+                    );
+                    return true;
+                }
+
+                crate::logic::router::convo_remember_in_session(
+                    &self.svc.store,
+                    Some(&self.svc.ui),
+                    Some(&target_sid),
+                    "user",
+                    "[IMG: screen.png] Analisis layar penuh & bantu selesaikan.",
+                    "",
+                    None,
+                );
+
+                self.convo_state.next_run_id += 1;
+                let rid = self.convo_state.next_run_id;
+                let cancel =
+                    self.svc
+                        .convo_ctrl
+                        .start_run(rid, &self.svc.approval, &self.svc.pipe);
+                self.convo_thinking = true;
+
+                let svc_c = self.svc.clone();
+                let cancel_c = cancel.clone();
+                let atts = vec![crate::backend::clipboard::PastedAttachment {
+                    kind: crate::backend::clipboard::AttachmentKind::Image,
+                    path,
+                    name: "screen.png".to_string(),
+                    size_bytes,
+                }];
+                let prompt = "Lihat screenshot layar penuh terlampir ini. Jelaskan isinya secara ringkas dan jelas dalam Bahasa Indonesia, atau langsung bantu jawab/selesaikan pertanyaan, kode, atau error yang sedang tampil di layar. Jangan ubah atau klik jendela desktop kecuali benar-benar diminta.".to_string();
+                let jh = self.svc.rt.spawn(async move {
+                    let res = executor::handle_text_command_for_session(
+                        &svc_c,
+                        &prompt,
+                        &atts,
+                        true,
+                        crate::logic::router::RouterSurface::Conversation,
+                        Some(target_sid.clone()),
+                        Some(cancel_c.clone()),
+                    )
+                    .await;
+                    if !cancel_c.load(std::sync::atomic::Ordering::Relaxed) {
+                        let reply = if !res.text.trim().is_empty() {
+                            res.text.clone()
+                        } else {
+                            "AI tidak mengembalikan jawaban untuk layar ini.".to_string()
+                        };
+                        crate::logic::router::convo_remember_in_session(
+                            &svc_c.store,
+                            Some(&svc_c.ui),
+                            Some(&target_sid),
+                            "assistant",
+                            &reply,
+                            &res.cmd,
+                            res.cmd_ok,
+                        );
+                        svc_c.ui.send(UiEvent::ConvoThinking(false));
+                        let clean: String =
+                            reply.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let preview: String = clean.chars().take(140).collect();
+                        svc_c.ui.send(UiEvent::ConvoAiDoneNotification {
+                            title: "Analisis Layar Penuh".to_string(),
+                            body: if clean.chars().count() > 140 {
+                                format!("{}...", preview)
+                            } else {
+                                preview
+                            },
+                        });
+                    }
+                    svc_c.convo_ctrl.finish_run(rid);
+                });
+                self.svc.convo_ctrl.attach_abort(rid, jh.abort_handle());
+            }
             UiEvent::HotkeyRegistrationFailures(list) => {
                 self.hotkey_failures = list;
             }
 
             UiEvent::VoiceState { gen, status, text, steps } => {
                 if gen != 0 && gen != self.svc.voice.current_generation() {
+                    return false;
+                }
+                // Never allow a late/stale Voice status event to overwrite an active Ask popup.
+                if matches!(self.popup, PopupState::Ask { .. }) {
+                    return false;
+                }
+                if gen == 0 && !self.voice_live && !matches!(self.popup, PopupState::Voice { .. }) {
                     return false;
                 }
                 let (prev_rms, prev_transcript) = if let PopupState::Voice {
@@ -1131,6 +1315,11 @@ impl UiApp for NotchApp {
                         || status.eq_ignore_ascii_case("Selesai")
                         || status.eq_ignore_ascii_case("error")
                         || status.eq_ignore_ascii_case("Gagal");
+                    // Do not resurrect a dismissed/stopped Voice popup with a late terminal message
+                    // such as "Tidak ada suara terdeteksi.".
+                    if is_terminal && !matches!(self.popup, PopupState::Voice { .. }) {
+                        return false;
+                    }
 
                     let next_transcript = if is_listen_or_transcribe {
                         String::new()
@@ -1544,6 +1733,10 @@ impl UiApp for NotchApp {
                     self.home_state.time_picker_open = false;
                     changed = true;
                 }
+                if self.convo_state.sessions_open {
+                    self.convo_state.sessions_open = false;
+                    changed = true;
+                }
                 if self.is_open && !self.pinned && !self.popup.is_active() && !self.files_drag_over {
                     self.is_open = false;
                     self.close_after_ms = None;
@@ -1607,10 +1800,11 @@ impl UiApp for NotchApp {
     fn predicted_dirty_bottom(&self, canvas_h: f32) -> f32 {
         if !self.is_open
             && !self.popup.is_active()
-            && self.sp_h.pos <= 34.0
+            && self.sp_h.pos <= 36.0
             && self.sp_h.vel.abs() < 0.5
         {
-            64.0_f32.min(canvas_h)
+            let bottom: f32 = if self.settings.is_island() { 76.0 } else { 64.0 };
+            bottom.min(canvas_h)
         } else {
             canvas_h
         }
@@ -1748,22 +1942,95 @@ impl UiApp for NotchApp {
             is_24h: self.settings.is_24h(),
         };
 
-        // Target geometry dimensions
-        let (target_w, target_h, target_br, target_ear) = if is_popup {
-            let (pw, ph) = popup_target_size(&self.popup, &self.popup_state, d2d);
-            let ear = match &self.popup {
-                PopupState::Ask { .. } | PopupState::Voice { .. } => 8.0,
-                _ => 0.0,
+        // Target geometry dimensions (Notch top-flush vs Floating Dynamic Island)
+        let is_island = self.settings.is_island();
+        let is_ask_popup = matches!(self.popup, PopupState::Ask { .. });
+        // Ask popup always renders as a clean floating pill (Foto 1); in Island mode ALL shells/popups float as Islands.
+        let use_island_shell = is_island || is_ask_popup;
+
+        let mut island_base_h = 0.0_f32;
+        if is_popup || !self.is_open || !is_island {
+            self.island_dock_open = false;
+        }
+
+        let (target_w, target_h, target_y, target_br, target_ear) = if is_popup {
+            let has_cont = self.active_interrupted().is_some();
+            let (pw, ph) = popup_target_size(&self.popup, &self.popup_state, has_cont, d2d);
+            let ear = if use_island_shell {
+                0.0
+            } else {
+                match &self.popup {
+                    PopupState::Ask { .. } | PopupState::Voice { .. } => 8.0,
+                    _ => 0.0,
+                }
             };
-            (pw, ph, 30.0, ear)
+            let ty = if use_island_shell { 10.0 } else { 0.0 };
+            let br = if is_ask_popup && ph <= 56.0 {
+                ph * 0.5
+            } else if is_ask_popup {
+                20.0
+            } else if use_island_shell {
+                26.0
+            } else {
+                30.0
+            };
+            (pw, ph, ty, br, ear)
         } else if self.is_open {
             let (tw, th) = self.tab_target_size(d2d);
-            (tw.min((canvas_w - 32.0).max(560.0)), th, 30.0, 0.0)
+            let ty = if is_island { 10.0 } else { 0.0 };
+            let br = if is_island { 28.0 } else { 30.0 };
+            let base_island_h = (th - 20.0).clamp(146.0, 358.0);
+            island_base_h = base_island_h;
+            if is_island {
+                let prev_w = self.sp_w.pos.max(120.0);
+                let prev_x = (canvas_w - prev_w) * 0.5;
+                let prev_y = self.sp_y.pos.max(0.0);
+                let prev_bottom = prev_y + self.sp_h.pos.max(6.0);
+                if self.island_dock_open {
+                    let stay_band = Rect::new(
+                        prev_x + 10.0,
+                        prev_y + base_island_h - 26.0,
+                        (prev_w - 20.0).max(80.0),
+                        (prev_bottom + 10.0 - (prev_y + base_island_h - 26.0)).max(24.0),
+                    );
+                    self.island_dock_open =
+                        input.mouse_inside && stay_band.contains(input.mouse_x, input.mouse_y);
+                } else {
+                    let trigger_band = Rect::new(
+                        prev_x + 20.0,
+                        prev_y + base_island_h - 22.0,
+                        (prev_w - 40.0).max(80.0),
+                        (prev_bottom + 8.0 - (prev_y + base_island_h - 22.0)).max(18.0),
+                    );
+                    self.island_dock_open =
+                        input.mouse_inside && trigger_band.contains(input.mouse_x, input.mouse_y);
+                }
+            }
+            let dock_extra_h = if is_island && self.island_dock_open {
+                34.0
+            } else {
+                0.0
+            };
+            let adj_h = if is_island {
+                base_island_h + dock_extra_h
+            } else {
+                th.min(392.0)
+            };
+            (tw.min((canvas_w - 32.0).max(560.0)), adj_h, ty, br, 0.0)
         } else if self.tucked {
-            (240.0, 6.0, 4.0, 0.0)
+            if is_island {
+                // Flush 120x4px top-edge sliver so Chrome/browser tabs (y=5..38) stay 100% clickable
+                (120.0, 4.0, 0.0, 2.0, 0.0)
+            } else {
+                (240.0, 6.0, 0.0, 3.0, 0.0)
+            }
         } else {
-            let cw = target_closed_width(d2d, &closed_state);
-            (cw, 30.0, 14.0, 8.0)
+            let cw = target_closed_width(d2d, &closed_state, is_island);
+            if is_island {
+                (cw.max(168.0), 30.0, 10.0, 15.0, 0.0)
+            } else {
+                (cw, 30.0, 0.0, 14.0, 8.0)
+            }
         };
 
         // Animate springs
@@ -1771,18 +2038,21 @@ impl UiApp for NotchApp {
         let a2 = self.sp_h.step(target_h, input.dt);
         let a3 = self.sp_br.step(target_br, input.dt);
         let a4 = self.sp_ear.step(target_ear, input.dt);
-        let spring_anim = a1 || a2 || a3 || a4;
+        let a5 = self.sp_y.step(target_y, input.dt);
+        let spring_anim = a1 || a2 || a3 || a4 || a5;
 
         let cur_w = self.sp_w.pos.max(120.0);
         let cur_h = self.sp_h.pos.max(6.0);
-        let notch_rect = Rect::new((canvas_w - cur_w) * 0.5, 0.0, cur_w, cur_h);
+        let cur_y = self.sp_y.pos.max(0.0);
+        let notch_rect = Rect::new((canvas_w - cur_w) * 0.5, cur_y, cur_w, cur_h);
 
         self.hits.begin(input);
+        let eff_ear = if use_island_shell { 0.0 } else { self.sp_ear.pos.max(0.0) };
         self.hits.add_shell_rect(Rect::new(
-            notch_rect.x - self.sp_ear.pos.max(0.0),
-            notch_rect.y,
-            notch_rect.w + self.sp_ear.pos.max(0.0) * 2.0,
-            notch_rect.h,
+            notch_rect.x - eff_ear,
+            if use_island_shell { 0.0 } else { notch_rect.y },
+            notch_rect.w + eff_ear * 2.0,
+            if use_island_shell { notch_rect.bottom() } else { notch_rect.h },
         ));
 
         let is_glass = self.settings.notch_style == "glass";
@@ -1841,9 +2111,10 @@ impl UiApp for NotchApp {
         d2d.draw_notch_shell(
             notch_rect,
             self.sp_br.pos.max(2.0),
-            self.sp_ear.pos.max(0.0),
+            eff_ear,
             is_glass,
             shown_open,
+            use_island_shell,
             accent,
             glow,
         );
@@ -1857,7 +2128,8 @@ impl UiApp for NotchApp {
             d2d.draw_music_ambient_glow(
                 notch_rect,
                 self.sp_br.pos.max(2.0),
-                self.sp_ear.pos.max(0.0),
+                eff_ear,
+                use_island_shell,
                 glow_accent,
                 input.now_ms as f32 / 1000.0,
                 self.music_glow_alpha,
@@ -1867,7 +2139,8 @@ impl UiApp for NotchApp {
             d2d.draw_ai_aurora_rim(
                 notch_rect,
                 self.sp_br.pos.max(2.0),
-                self.sp_ear.pos.max(0.0),
+                eff_ear,
+                use_island_shell,
                 input.now_ms as f32 / 1000.0,
                 false,
             );
@@ -1875,7 +2148,8 @@ impl UiApp for NotchApp {
             d2d.draw_ai_aurora_rim(
                 notch_rect,
                 self.sp_br.pos.max(2.0),
-                self.sp_ear.pos.max(0.0),
+                eff_ear,
+                use_island_shell,
                 input.now_ms as f32 / 1000.0,
                 true,
             );
@@ -1884,10 +2158,17 @@ impl UiApp for NotchApp {
         let mut want_escape = is_popup;
 
         if is_popup {
+            let active_interrupted = self
+                .chat_sessions
+                .iter()
+                .find(|s| s.id == self.active_session_id)
+                .or_else(|| self.chat_sessions.first())
+                .and_then(|s| s.interrupted.clone());
             d2d.push_notch_clip(
                 notch_rect,
                 self.sp_br.pos.max(2.0),
-                self.sp_ear.pos.max(0.0),
+                eff_ear,
+                use_island_shell,
             );
             let pact = draw_popup(
                 d2d,
@@ -1899,6 +2180,7 @@ impl UiApp for NotchApp {
                 &self.custom_photo,
                 accent,
                 &self.privacy,
+                active_interrupted.as_ref(),
                 &mut self.comp_renderer,
                 &mut self.comp_state,
                 &self.svc,
@@ -1917,11 +2199,15 @@ impl UiApp for NotchApp {
                 self.active_tab = ActiveTab::Conversation;
                 self.convo_state.scroll_pending_bottom = true;
                 let ui_prompt = "Lihat screenshot ini, jelaskan / bantu selesaikan.";
-                crate::logic::router::convo_remember(
+                let target_sid = self.active_session_id.clone();
+                crate::logic::router::convo_remember_in_session(
                     &self.svc.store,
                     Some(&self.svc.ui),
+                    Some(&target_sid),
                     "user",
                     ui_prompt,
+                    "",
+                    None,
                 );
                 self.convo_thinking = true;
                 let svc_c = self.svc.clone();
@@ -1978,11 +2264,14 @@ impl UiApp for NotchApp {
                         Ok(_) => "AI tidak mengembalikan jawaban untuk screenshot ini.".to_string(),
                         Err(e) => format!("Gagal menganalisis screenshot: {}", e),
                     };
-                    crate::logic::router::convo_remember(
+                    crate::logic::router::convo_remember_in_session(
                         &svc_c.store,
                         Some(&svc_c.ui),
+                        Some(&target_sid),
                         "assistant",
                         &reply,
+                        "",
+                        None,
                     );
                     svc_c.ui.send(UiEvent::ConvoThinking(false));
                     let clean: String = reply.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2020,6 +2309,11 @@ impl UiApp for NotchApp {
                 self.active_tab = ActiveTab::Calendar;
                 self.close_after_ms = None;
             } else if pact.switch_to_ask {
+                self.voice_live = false;
+                self.svc.voice.cancel_all_voice();
+                self.svc.rt.spawn_blocking(|| {
+                    let _ = system::list_installed_apps(false);
+                });
                 self.popup_state.ask_input.clear();
                 self.popup_state.ask_input.multiline = true;
                 self.popup_state.ask_input.rich_paste = true;
@@ -2040,6 +2334,10 @@ impl UiApp for NotchApp {
                     inline_approval: None,
                 };
             } else if pact.dismiss {
+                if matches!(self.popup, PopupState::Voice { .. }) {
+                    self.voice_live = false;
+                    self.svc.voice.cancel_all_voice();
+                }
                 self.popup = PopupState::None;
                 self.hits.focused_input = None;
                 self.flush_pending_approval(input.now_ms);
@@ -2051,7 +2349,7 @@ impl UiApp for NotchApp {
                 }
             }
         } else if self.is_open && cur_h > 48.0 {
-            d2d.push_notch_clip(notch_rect, self.sp_br.pos.max(2.0), 0.0);
+            d2d.push_notch_clip(notch_rect, self.sp_br.pos.max(2.0), 0.0, use_island_shell);
 
             if self.prev_rendered_tab != Some(self.active_tab) {
                 self.prev_rendered_tab = Some(self.active_tab);
@@ -2061,64 +2359,43 @@ impl UiApp for NotchApp {
             let tab_alpha = 1.0 - (1.0 - fade_t).powi(2);
 
             let unread = self.notifs.iter().filter(|n| !n.read).count();
-            let tb = draw_top_bar(
-                d2d,
-                &mut self.hits,
-                notch_rect,
-                self.active_tab,
-                &mut self.tb_indicator_x,
-                &self.settings.hidden_views,
-                self.pinned,
-                self.settings.dnd,
-                unread,
-                self.focus_running,
-                self.media.as_ref().map(|m| m.is_playing).unwrap_or(false),
-                self.update_available.is_some(),
-                &self.privacy,
-                self.active_call.as_ref(),
-                accent,
-                input,
-            );
-            if let Some(tab) = tb.select_tab {
-                self.active_tab = tab;
-                if tab == ActiveTab::Music {
-                    crate::backend::audio_out::refresh_outputs_async(&self.svc.rt, &self.svc.ui);
-                }
-            }
-            if tb.toggle_pin {
-                self.pinned = !self.pinned;
-            }
-            if tb.toggle_dnd {
-                let mut m = Map::new();
-                m.insert("dnd".to_string(), Value::Bool(!self.settings.dnd));
-                self.svc.store.patch_settings(Some(&self.svc.ui), m);
-            }
-            if tb.end_call {
-                let decline = self
-                    .active_call
-                    .as_ref()
-                    .filter(|c| !system::is_browser_raw_app(&c.raw_app))
-                    .map(|c| (c.raw_app.clone(), c.decline_args.clone()));
-                self.active_call = None;
-                self.call_mic_idle_since_ms = None;
-                self.call_mic_ever_seen = false;
-                self.call_ui_absent_hits = 0;
-                self.call_ui_probe_inflight = false;
-                if let Some((raw_app, args)) = decline {
-                    if !args.is_empty() {
-                        self.svc.rt.spawn_blocking(move || {
-                            let _ =
-                                crate::backend::system::activate_toast_com(&raw_app, &args, None);
-                        });
-                    }
-                }
-            }
+            let media_playing_now = self.media.as_ref().map(|m| m.is_playing).unwrap_or(false);
+            let mut tb = if !is_island {
+                draw_top_bar(
+                    d2d,
+                    &mut self.hits,
+                    notch_rect,
+                    self.active_tab,
+                    &mut self.tb_indicator_x,
+                    &self.settings.hidden_views,
+                    self.pinned,
+                    self.settings.dnd,
+                    unread,
+                    self.focus_running,
+                    media_playing_now,
+                    self.update_available.is_some(),
+                    &self.privacy,
+                    self.active_call.as_ref(),
+                    accent,
+                    input,
+                )
+            } else {
+                top_bar::TopBarAction::default()
+            };
+
+            // In Island Mode, keep tab cards pinned at `island_base_h + 20.0` so hovering the bottom
+            // expands ONLY the Island shell downward by +34px to reveal logos cleanly beneath cards.
+            let tab_rect = if is_island {
+                Rect::new(notch_rect.x, notch_rect.y - 24.0, notch_rect.w, island_base_h + 20.0)
+            } else {
+                notch_rect
+            };
 
             let tab_bounds = Rect::new(
-                notch_rect.x + 14.0,
-                notch_rect.y + 40.0,
-                notch_rect.w - 28.0,
-                notch_rect.h - 52.0,
+                tab_rect.x + 14.0,
+                tab_rect.y + 40.0,
+                tab_rect.w - 28.0,
+                tab_rect.h - 52.0,
             );
             let pushed_fade = d2d.push_opacity_layer(tab_bounds, tab_alpha);
 
@@ -2127,7 +2404,7 @@ impl UiApp for NotchApp {
                     let act = draw_glance(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.settings,
                         &self.custom_photo,
                         accent,
@@ -2171,7 +2448,7 @@ impl UiApp for NotchApp {
                     let act = draw_desk(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.settings,
                         &self.custom_photo,
                         accent,
@@ -2227,7 +2504,7 @@ impl UiApp for NotchApp {
                     draw_files(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.clips,
                         &self.pins,
                         &self.shelf,
@@ -2245,7 +2522,7 @@ impl UiApp for NotchApp {
                     draw_music(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.settings,
                         self.media.as_ref(),
                         &mut self.lyrics,
@@ -2261,7 +2538,7 @@ impl UiApp for NotchApp {
                     draw_calendar(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         self.settings.is_24h(),
                         &self.calendar_events,
                         &self.reminders,
@@ -2276,10 +2553,12 @@ impl UiApp for NotchApp {
                     draw_conversation(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.settings,
                         &self.custom_photo,
                         &self.convo,
+                        &self.chat_sessions,
+                        &self.active_session_id,
                         self.convo_thinking,
                         &self.convo_live_cmd,
                         self.convo_live_running,
@@ -2296,7 +2575,7 @@ impl UiApp for NotchApp {
                     draw_notifs(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.settings,
                         &self.notifs,
                         &mut self.notifs_state,
@@ -2310,7 +2589,7 @@ impl UiApp for NotchApp {
                     draw_settings(
                         d2d,
                         &mut self.hits,
-                        notch_rect,
+                        tab_rect,
                         &self.settings,
                         &self.custom_photo,
                         accent,
@@ -2330,18 +2609,164 @@ impl UiApp for NotchApp {
                 d2d.pop_layer();
             }
 
+            // Two-finger trackpad horizontal slide (WM_MOUSEHWHEEL -> input.wheel_x) to switch tabs smoothly
+            let files_max_off =
+                (self.files_state.scroll.content - self.files_state.scroll.viewport).max(0.0);
+            let files_scrolling_h = self.active_tab == ActiveTab::Files
+                && files_max_off > 4.0
+                && !((input.wheel_x < 0.0 && self.files_state.scroll.offset <= 1.0)
+                    || (input.wheel_x > 0.0
+                        && self.files_state.scroll.offset >= files_max_off - 1.0));
+            if input.mouse_inside
+                && notch_rect.contains(input.mouse_x, input.mouse_y)
+                && !files_scrolling_h
+            {
+                if input.wheel_x.abs() > 0.001 {
+                    if input.now_ms >= self.swipe_cooldown_until_ms {
+                        self.swipe_accum_x += input.wheel_x;
+                        if self.swipe_accum_x.abs() >= 0.42 {
+                            let dir: isize = if self.swipe_accum_x > 0.0 { 1 } else { -1 };
+                            let ordered: Vec<ActiveTab> = [
+                                (ActiveTab::Glance, "glance"),
+                                (ActiveTab::Desk, "desk"),
+                                (ActiveTab::Files, "files"),
+                                (ActiveTab::Music, "music"),
+                                (ActiveTab::Calendar, "cal"),
+                                (ActiveTab::Conversation, "conversation"),
+                            ]
+                            .into_iter()
+                            .filter(|(t, k)| {
+                                *k == "glance"
+                                    || !self
+                                        .settings
+                                        .hidden_views
+                                        .iter()
+                                        .any(|v| ActiveTab::from_enabled_key(v) == Some(*t))
+                            })
+                            .map(|(t, _)| t)
+                            .collect();
+                            if !ordered.is_empty() {
+                                let next_tab = match ordered.iter().position(|&t| t == self.active_tab) {
+                                    Some(idx) => {
+                                        let next_i = (idx as isize + dir)
+                                            .clamp(0, (ordered.len() - 1) as isize)
+                                            as usize;
+                                        ordered[next_i]
+                                    }
+                                    None => {
+                                        if dir < 0 {
+                                            *ordered.last().unwrap()
+                                        } else {
+                                            ordered[0]
+                                        }
+                                    }
+                                };
+                                if next_tab != self.active_tab {
+                                    self.active_tab = next_tab;
+                                    self.swipe_dots_until_ms = input.now_ms + 900;
+                                    if next_tab == ActiveTab::Music {
+                                        crate::backend::audio_out::refresh_outputs_async(
+                                            &self.svc.rt,
+                                            &self.svc.ui,
+                                        );
+                                    }
+                                }
+                            }
+                            self.swipe_accum_x = 0.0;
+                            self.swipe_cooldown_until_ms = input.now_ms + 320;
+                        }
+                    }
+                } else {
+                    self.swipe_accum_x *= 0.78;
+                    if self.swipe_accum_x.abs() < 0.02 {
+                        self.swipe_accum_x = 0.0;
+                    }
+                }
+            } else {
+                self.swipe_accum_x = 0.0;
+            }
+
+            if is_island {
+                let dock_open_frac = ((cur_h - island_base_h) / 34.0).clamp(0.0, 1.0);
+                self.island_bar_reveal = dock_open_frac;
+                let swipe_dots_alpha = if input.now_ms < self.swipe_dots_until_ms {
+                    let rem = (self.swipe_dots_until_ms - input.now_ms) as f32;
+                    (rem / 260.0).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                tb = draw_island_bottom_bar(
+                    d2d,
+                    &mut self.hits,
+                    notch_rect,
+                    self.active_tab,
+                    &mut self.tb_indicator_x,
+                    dock_open_frac,
+                    swipe_dots_alpha,
+                    &self.settings.hidden_views,
+                    self.pinned,
+                    self.settings.dnd,
+                    unread,
+                    self.focus_running,
+                    media_playing_now,
+                    self.update_available.is_some(),
+                    &self.privacy,
+                    self.active_call.as_ref(),
+                    accent,
+                    input,
+                );
+            }
+
+            if let Some(tab) = tb.select_tab {
+                self.active_tab = tab;
+                if tab == ActiveTab::Music {
+                    crate::backend::audio_out::refresh_outputs_async(&self.svc.rt, &self.svc.ui);
+                }
+            }
+            if tb.toggle_pin {
+                self.pinned = !self.pinned;
+            }
+            if tb.toggle_dnd {
+                let mut m = Map::new();
+                m.insert("dnd".to_string(), Value::Bool(!self.settings.dnd));
+                self.svc.store.patch_settings(Some(&self.svc.ui), m);
+            }
+            if tb.end_call {
+                let decline = self
+                    .active_call
+                    .as_ref()
+                    .filter(|c| !system::is_browser_raw_app(&c.raw_app))
+                    .map(|c| (c.raw_app.clone(), c.decline_args.clone()));
+                self.active_call = None;
+                self.call_mic_idle_since_ms = None;
+                self.call_mic_ever_seen = false;
+                self.call_ui_absent_hits = 0;
+                self.call_ui_probe_inflight = false;
+                if let Some((raw_app, args)) = decline {
+                    if !args.is_empty() {
+                        self.svc.rt.spawn_blocking(move || {
+                            let _ =
+                                crate::backend::system::activate_toast_com(&raw_app, &args, None);
+                        });
+                    }
+                }
+            }
+
             d2d.pop_layer();
 
             if self.active_tab == ActiveTab::Desk {
                 draw_desk_time_picker(d2d, &mut self.hits, &mut self.home_state, input);
             }
         } else {
+            self.island_bar_reveal = 0.0;
+            self.island_dock_open = false;
             let closed_act = draw_closed_strip(
                 d2d,
                 &mut self.hits,
                 notch_rect,
                 self.sp_br.pos.max(2.0),
-                self.sp_ear.pos.max(0.0),
+                eff_ear,
+                use_island_shell,
                 &closed_state,
                 input,
             );
@@ -2360,13 +2785,17 @@ impl UiApp for NotchApp {
             want_escape = is_popup || wants_focus || self.svc.voice.is_speaking();
         }
 
-        // Hover-to-open & 48px proximity + 700ms auto-close logic
+        // Hover-to-open & 48px proximity + 450ms auto-close logic
         if !is_popup {
             let hover_trigger = Rect::new(
                 notch_rect.x - 4.0,
                 0.0,
                 notch_rect.w + 8.0,
-                if self.tucked { 12.0 } else { 32.0 },
+                if self.tucked {
+                    if is_island { 7.0 } else { 10.0 }
+                } else {
+                    (notch_rect.bottom() + 4.0).max(32.0)
+                },
             );
             if !self.is_open {
                 if input.mouse_inside && hover_trigger.contains(self.pointer_x, self.pointer_y) {
@@ -2380,7 +2809,7 @@ impl UiApp for NotchApp {
                     notch_rect.x - pad,
                     0.0,
                     notch_rect.w + pad * 2.0,
-                    notch_rect.h + pad,
+                    notch_rect.bottom() + pad,
                 )
                 .contains(self.pointer_x, self.pointer_y);
                 let near_picker = self.active_tab == ActiveTab::Desk

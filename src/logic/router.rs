@@ -1,6 +1,6 @@
 use crate::backend::store::StoreManager;
 use crate::events::UiSender;
-use crate::state::{now_unix_ms, ConvoEntry};
+use crate::state::{now_unix_ms, ChatSession, ConvoEntry, InterruptedCheckpoint};
 use chrono::{Datelike, Local};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -171,12 +171,8 @@ pub fn is_allowed_router_url(url: &str) -> bool {
     is_local_router_url(u) || u.starts_with("https://")
 }
 
-/// Detects rate limits, quota exhaustion, or billing limits so SelaBar fails over automatically.
-pub fn is_rate_limit_or_quota(status: u16, body: &str) -> bool {
-    if status == 429 || status == 402 {
-        return true;
-    }
-    let l = body.to_ascii_lowercase();
+fn contains_limit_phrase(text: &str) -> bool {
+    let l = text.to_ascii_lowercase();
     l.contains("rate_limit")
         || l.contains("rate limit")
         || l.contains("resource_exhausted")
@@ -184,6 +180,33 @@ pub fn is_rate_limit_or_quota(status: u16, body: &str) -> bool {
         || l.contains("quota exceeded")
         || l.contains("too many requests")
         || l.contains("limit exceeded")
+}
+
+/// Detects rate limits, quota exhaustion, or billing limits so SelaBar fails over automatically.
+/// On HTTP 2xx responses, ignores ordinary model replies inside `choices` (e.g. an explanation
+/// mentioning `"rate limit"` from a failed `web_fetch`), only inspecting explicit `error` objects.
+pub fn is_rate_limit_or_quota(status: u16, body: &str) -> bool {
+    if status == 429 || status == 402 {
+        return true;
+    }
+    if (200..300).contains(&status) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+            if v.get("choices")
+                .and_then(|c| c.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false)
+            {
+                return false;
+            }
+            if let Some(err) = v.get("error") {
+                if !err.is_null() {
+                    return contains_limit_phrase(&err.to_string());
+                }
+            }
+        }
+        return false;
+    }
+    contains_limit_phrase(body)
 }
 
 pub fn mask_key(key: &str) -> String {
@@ -2381,7 +2404,44 @@ pub fn clean_markdown(text: &str) -> String {
         .to_string()
 }
 
-pub fn convo_load(store: &StoreManager) -> Vec<ConvoEntry> {
+pub const MAX_CHAT_SESSIONS: usize = 12;
+pub const MAX_SESSION_ENTRIES: usize = 30;
+pub const INTERRUPTED_TTL_MS: i64 = 6 * 3600 * 1000;
+
+fn session_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn normalize_convo_entries(raw_entries: Vec<ConvoEntry>) -> Vec<ConvoEntry> {
+    let mut out: Vec<ConvoEntry> = raw_entries
+        .into_iter()
+        .filter_map(|e| {
+            let norm_role = if e.role.eq_ignore_ascii_case("user") {
+                "user"
+            } else {
+                "assistant"
+            };
+            let clipped: String = clean_markdown(&e.text).chars().take(8000).collect();
+            if clipped.is_empty() {
+                return None;
+            }
+            Some(ConvoEntry {
+                role: norm_role.to_string(),
+                text: clipped,
+                at: e.at,
+                cmd: e.cmd,
+                cmd_ok: e.cmd_ok,
+            })
+        })
+        .collect();
+    if out.len() > MAX_SESSION_ENTRIES {
+        out.drain(..out.len() - MAX_SESSION_ENTRIES);
+    }
+    out
+}
+
+fn parse_legacy_convo_entries(store: &StoreManager) -> Vec<ConvoEntry> {
     let raw = store.get("dnConvo");
     let arr_val = if let Some(s) = raw.as_str() {
         serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
@@ -2391,20 +2451,11 @@ pub fn convo_load(store: &StoreManager) -> Vec<ConvoEntry> {
     let Some(arr) = arr_val.as_array() else {
         return Vec::new();
     };
-    let mut out: Vec<ConvoEntry> = arr
+    let parsed: Vec<ConvoEntry> = arr
         .iter()
         .filter_map(|v| {
             let role = v.get("role").and_then(|x| x.as_str())?;
             let text = v.get("text").and_then(|x| x.as_str())?;
-            let norm_role = if role.eq_ignore_ascii_case("user") {
-                "user"
-            } else {
-                "assistant"
-            };
-            let clipped: String = clean_markdown(text).chars().take(8000).collect();
-            if clipped.is_empty() {
-                return None;
-            }
             let at = v.get("at").and_then(|x| x.as_i64()).unwrap_or(0);
             let cmd = v
                 .get("cmd")
@@ -2413,22 +2464,264 @@ pub fn convo_load(store: &StoreManager) -> Vec<ConvoEntry> {
                 .to_string();
             let cmd_ok = v.get("cmd_ok").and_then(|x| x.as_bool());
             Some(ConvoEntry {
-                role: norm_role.to_string(),
-                text: clipped,
+                role: role.to_string(),
+                text: text.to_string(),
                 at,
                 cmd,
                 cmd_ok,
             })
         })
         .collect();
-    if out.len() > 30 {
-        out.drain(..out.len() - 30);
-    }
-    out
+    normalize_convo_entries(parsed)
 }
 
-pub fn convo_recent(store: &StoreManager, n: usize) -> Vec<ConvoEntry> {
-    let list = convo_load(store);
+fn derive_session_title(entries: &[ConvoEntry]) -> String {
+    let first_user = entries
+        .iter()
+        .find(|e| e.role.eq_ignore_ascii_case("user") && !e.text.trim().is_empty())
+        .map(|e| e.text.trim());
+    let Some(src) = first_user else {
+        return "Obrolan Baru".to_string();
+    };
+    let flat: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = flat.chars();
+    let head: String = chars.by_ref().take(28).collect();
+    if chars.next().is_some() {
+        format!("{}...", head.trim_end())
+    } else {
+        head
+    }
+}
+
+fn is_default_session_title(title: &str) -> bool {
+    let t = title.trim();
+    t.is_empty() || t == "Obrolan Baru" || t == "Utama"
+}
+
+fn make_session_id(now: i64, existing: &[ChatSession]) -> String {
+    let base = format!("s-{}", now.max(1));
+    if !existing.iter().any(|s| s.id == base) {
+        return base;
+    }
+    let mut n = 1usize;
+    loop {
+        let cand = format!("{}-{}", base, n);
+        if !existing.iter().any(|s| s.id == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn checkpoint_is_valid(cp: &InterruptedCheckpoint, now: i64) -> bool {
+    let has_content = !cp.original_prompt.trim().is_empty()
+        || !cp.reason.trim().is_empty()
+        || !cp.steps.is_empty();
+    has_content && (now - cp.at).abs() <= INTERRUPTED_TTL_MS
+}
+
+fn sessions_load_inner(store: &StoreManager) -> Vec<ChatSession> {
+    let now = now_unix_ms();
+    let raw = store.get("dnSessions");
+    let arr_val = if let Some(s) = raw.as_str() {
+        serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
+    } else {
+        raw
+    };
+    let mut out: Vec<ChatSession> = arr_val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| serde_json::from_value::<ChatSession>(v.clone()).ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let mut cleaned = Vec::with_capacity(out.len());
+    for mut s in out.drain(..) {
+        s.entries = normalize_convo_entries(s.entries);
+        s.interrupted = s.interrupted.filter(|cp| checkpoint_is_valid(cp, now));
+        if s.id.trim().is_empty() || cleaned.iter().any(|x: &ChatSession| x.id == s.id) {
+            s.id = make_session_id(now, &cleaned);
+        }
+        if is_default_session_title(&s.title) && !s.entries.is_empty() {
+            s.title = derive_session_title(&s.entries);
+        } else if s.title.trim().is_empty() {
+            s.title = "Obrolan Baru".to_string();
+        }
+        if s.created_at == 0 {
+            s.created_at = s.entries.first().map(|e| e.at).unwrap_or(now);
+        }
+        if s.updated_at == 0 {
+            s.updated_at = s.entries.last().map(|e| e.at).unwrap_or(s.created_at);
+        }
+        cleaned.push(s);
+    }
+
+    if cleaned.is_empty() {
+        let legacy = parse_legacy_convo_entries(store);
+        let updated_at = legacy.last().map(|e| e.at).unwrap_or(now);
+        let title = if legacy.is_empty() {
+            "Utama".to_string()
+        } else {
+            derive_session_title(&legacy)
+        };
+        cleaned.push(ChatSession {
+            id: "s-default".to_string(),
+            title,
+            created_at: legacy.first().map(|e| e.at).unwrap_or(now),
+            updated_at,
+            entries: legacy,
+            interrupted: None,
+        });
+    }
+
+    if cleaned.len() > MAX_CHAT_SESSIONS {
+        cleaned.truncate(MAX_CHAT_SESSIONS);
+    }
+    cleaned
+}
+
+fn resolve_active_id_in(store: &StoreManager, sessions: &[ChatSession]) -> String {
+    let raw = store
+        .get("dnActiveSessionId")
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if !raw.is_empty() && sessions.iter().any(|s| s.id == raw) {
+        return raw;
+    }
+    sessions
+        .first()
+        .map(|s| s.id.clone())
+        .unwrap_or_else(|| "s-default".to_string())
+}
+
+fn sessions_save_inner(
+    store: &StoreManager,
+    ui: Option<&UiSender>,
+    sessions: &[ChatSession],
+    active_id: &str,
+) {
+    if let Ok(v) = serde_json::to_value(sessions) {
+        store.set(ui, "dnSessions", v);
+    }
+    store.set(ui, "dnActiveSessionId", Value::String(active_id.to_string()));
+    let active_entries = sessions
+        .iter()
+        .find(|s| s.id == active_id)
+        .or_else(|| sessions.first())
+        .map(|s| s.entries.clone())
+        .unwrap_or_default();
+    if let Ok(cv) = serde_json::to_value(&active_entries) {
+        store.set(ui, "dnConvo", cv);
+    }
+}
+
+pub fn sessions_load(store: &StoreManager) -> Vec<ChatSession> {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    sessions_load_inner(store)
+}
+
+pub fn active_session_id(store: &StoreManager) -> String {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let sessions = sessions_load_inner(store);
+    resolve_active_id_in(store, &sessions)
+}
+
+pub fn session_create(
+    store: &StoreManager,
+    ui: Option<&UiSender>,
+    title: Option<&str>,
+) -> ChatSession {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_unix_ms();
+    let mut sessions = sessions_load_inner(store);
+    let new_id = make_session_id(now, &sessions);
+    let clean_title = title
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Obrolan Baru")
+        .to_string();
+    let created = ChatSession {
+        id: new_id.clone(),
+        title: clean_title,
+        created_at: now,
+        updated_at: now,
+        entries: Vec::new(),
+        interrupted: None,
+    };
+    sessions.insert(0, created.clone());
+    if sessions.len() > MAX_CHAT_SESSIONS {
+        sessions.truncate(MAX_CHAT_SESSIONS);
+    }
+    sessions_save_inner(store, ui, &sessions, &new_id);
+    created
+}
+
+pub fn session_switch(
+    store: &StoreManager,
+    ui: Option<&UiSender>,
+    id: &str,
+) -> Option<ChatSession> {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let sessions = sessions_load_inner(store);
+    let target = sessions.iter().find(|s| s.id == id)?.clone();
+    sessions_save_inner(store, ui, &sessions, &target.id);
+    Some(target)
+}
+
+pub fn session_delete(store: &StoreManager, ui: Option<&UiSender>, id: &str) -> String {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_unix_ms();
+    let cur_active = {
+        let s = sessions_load_inner(store);
+        resolve_active_id_in(store, &s)
+    };
+    let mut sessions = sessions_load_inner(store);
+    sessions.retain(|s| s.id != id);
+    if sessions.is_empty() {
+        sessions.push(ChatSession {
+            id: make_session_id(now, &sessions),
+            title: "Utama".to_string(),
+            created_at: now,
+            updated_at: now,
+            entries: Vec::new(),
+            interrupted: None,
+        });
+    }
+    let next_active = if cur_active != id && sessions.iter().any(|s| s.id == cur_active) {
+        cur_active
+    } else {
+        sessions[0].id.clone()
+    };
+    sessions_save_inner(store, ui, &sessions, &next_active);
+    next_active
+}
+
+pub fn convo_load_for_session(
+    store: &StoreManager,
+    session_id: Option<&str>,
+) -> Vec<ConvoEntry> {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let sessions = sessions_load_inner(store);
+    let target_id = session_id
+        .filter(|id| !id.trim().is_empty() && sessions.iter().any(|s| s.id == *id))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| resolve_active_id_in(store, &sessions));
+    sessions
+        .into_iter()
+        .find(|s| s.id == target_id)
+        .map(|s| s.entries)
+        .unwrap_or_default()
+}
+
+pub fn convo_recent_for_session(
+    store: &StoreManager,
+    session_id: Option<&str>,
+    n: usize,
+) -> Vec<ConvoEntry> {
+    let list = convo_load_for_session(store, session_id);
     if list.len() <= n {
         list
     } else {
@@ -2436,13 +2729,10 @@ pub fn convo_recent(store: &StoreManager, n: usize) -> Vec<ConvoEntry> {
     }
 }
 
-pub fn convo_remember(store: &StoreManager, ui: Option<&UiSender>, role: &str, text: &str) {
-    convo_remember_with_cmd(store, ui, role, text, "", None);
-}
-
-pub fn convo_remember_with_cmd(
+pub fn convo_remember_in_session(
     store: &StoreManager,
     ui: Option<&UiSender>,
+    session_id: Option<&str>,
     role: &str,
     text: &str,
     cmd: &str,
@@ -2458,29 +2748,111 @@ pub fn convo_remember_with_cmd(
         return;
     }
     let at = now_unix_ms();
-    let mut list = convo_load(store);
-    if let Some(last) = list.last() {
-        if last.role == norm_role && last.text == clipped && (at - last.at).abs() < 60_000 {
-            return;
+
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut sessions = sessions_load_inner(store);
+    let active_id = resolve_active_id_in(store, &sessions);
+    let target_id = session_id
+        .filter(|id| !id.trim().is_empty() && sessions.iter().any(|s| s.id == *id))
+        .unwrap_or(&active_id)
+        .to_string();
+
+    if let Some(sess) = sessions.iter_mut().find(|s| s.id == target_id) {
+        if let Some(last) = sess.entries.last() {
+            if last.role == norm_role && last.text == clipped && (at - last.at).abs() < 60_000 {
+                return;
+            }
+        }
+        sess.entries.push(ConvoEntry {
+            role: norm_role.to_string(),
+            text: clipped,
+            at,
+            cmd: cmd.to_string(),
+            cmd_ok,
+        });
+        if sess.entries.len() > MAX_SESSION_ENTRIES {
+            let excess = sess.entries.len() - MAX_SESSION_ENTRIES;
+            sess.entries.drain(..excess);
+        }
+        sess.updated_at = at;
+        if norm_role == "user" && is_default_session_title(&sess.title) {
+            sess.title = derive_session_title(&sess.entries);
         }
     }
-    list.push(ConvoEntry {
-        role: norm_role.to_string(),
-        text: clipped,
-        at,
-        cmd: cmd.to_string(),
-        cmd_ok,
-    });
-    if list.len() > 30 {
-        list.drain(..list.len() - 30);
+    sessions_save_inner(store, ui, &sessions, &active_id);
+}
+
+pub fn set_session_interrupted(
+    store: &StoreManager,
+    ui: Option<&UiSender>,
+    session_id: Option<&str>,
+    cp: Option<InterruptedCheckpoint>,
+) {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut sessions = sessions_load_inner(store);
+    let active_id = resolve_active_id_in(store, &sessions);
+    let target_id = session_id
+        .filter(|id| !id.trim().is_empty() && sessions.iter().any(|s| s.id == *id))
+        .unwrap_or(&active_id)
+        .to_string();
+    if let Some(sess) = sessions.iter_mut().find(|s| s.id == target_id) {
+        sess.interrupted = cp;
+        sess.updated_at = now_unix_ms();
     }
-    if let Ok(v) = serde_json::to_value(&list) {
-        store.set(ui, "dnConvo", v);
-    }
+    sessions_save_inner(store, ui, &sessions, &active_id);
+}
+
+pub fn get_session_interrupted(
+    store: &StoreManager,
+    session_id: Option<&str>,
+) -> Option<InterruptedCheckpoint> {
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_unix_ms();
+    let sessions = sessions_load_inner(store);
+    let active_id = resolve_active_id_in(store, &sessions);
+    let target_id = session_id
+        .filter(|id| !id.trim().is_empty() && sessions.iter().any(|s| s.id == *id))
+        .unwrap_or(&active_id);
+    sessions
+        .into_iter()
+        .find(|s| s.id == target_id)
+        .and_then(|s| s.interrupted)
+        .filter(|cp| checkpoint_is_valid(cp, now))
+}
+
+pub fn convo_load(store: &StoreManager) -> Vec<ConvoEntry> {
+    convo_load_for_session(store, None)
+}
+
+pub fn convo_recent(store: &StoreManager, n: usize) -> Vec<ConvoEntry> {
+    convo_recent_for_session(store, None, n)
+}
+
+pub fn convo_remember(store: &StoreManager, ui: Option<&UiSender>, role: &str, text: &str) {
+    convo_remember_in_session(store, ui, None, role, text, "", None);
+}
+
+pub fn convo_remember_with_cmd(
+    store: &StoreManager,
+    ui: Option<&UiSender>,
+    role: &str,
+    text: &str,
+    cmd: &str,
+    cmd_ok: Option<bool>,
+) {
+    convo_remember_in_session(store, ui, None, role, text, cmd, cmd_ok);
 }
 
 pub fn convo_clear(store: &StoreManager, ui: Option<&UiSender>) {
-    store.set(ui, "dnConvo", Value::Array(Vec::new()));
+    let _g = session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut sessions = sessions_load_inner(store);
+    let active_id = resolve_active_id_in(store, &sessions);
+    if let Some(sess) = sessions.iter_mut().find(|s| s.id == active_id) {
+        sess.entries.clear();
+        sess.interrupted = None;
+        sess.updated_at = now_unix_ms();
+    }
+    sessions_save_inner(store, ui, &sessions, &active_id);
 }
 
 #[cfg(test)]
@@ -2636,6 +3008,14 @@ mod tests {
         assert!(is_rate_limit_or_quota(400, "{\"error\":{\"status\":\"RESOURCE_EXHAUSTED\"}}"));
         assert!(is_rate_limit_or_quota(403, "insufficient_quota for project"));
         assert!(!is_rate_limit_or_quota(200, "{\"choices\":[]}"));
+        assert!(!is_rate_limit_or_quota(
+            200,
+            "{\"choices\":[{\"message\":{\"content\":\"blibli terkena rate limit dan too many requests\"}}]}"
+        ));
+        assert!(is_rate_limit_or_quota(
+            200,
+            "{\"error\":{\"code\":429,\"message\":\"rate limit exceeded\"}}"
+        ));
         assert!(!is_rate_limit_or_quota(500, "internal server error"));
     }
 
@@ -2678,5 +3058,102 @@ mod tests {
         assert!(is_local_loopback_url("http://[::1]:11434/v1/chat/completions"));
         assert!(!is_local_loopback_url("https://api.openai.com/v1/chat/completions"));
         assert!(!is_local_loopback_url("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
+    }
+
+    #[test]
+    fn legacy_convo_migrates_into_default_session() {
+        let dir = std::env::temp_dir().join(format!("selabar-sess-mig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = StoreManager::new_in_dir(&dir);
+        store.set(
+            None,
+            "dnConvo",
+            json!([
+                { "role": "user", "text": "cek cuaca Bandung hari ini", "at": 1000 },
+                { "role": "assistant", "text": "Cerah berawan 26C", "at": 2000 }
+            ]),
+        );
+
+        let sessions = sessions_load(&store);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "s-default");
+        assert_eq!(sessions[0].entries.len(), 2);
+        assert!(sessions[0].title.contains("cek cuaca Bandung"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_session_isolates_history_and_checkpoints() {
+        use crate::state::InterruptedStep;
+        let dir = std::env::temp_dir().join(format!("selabar-sess-iso-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = StoreManager::new_in_dir(&dir);
+
+        let s1 = session_create(&store, None, Some("Belanja"));
+        convo_remember_in_session(&store, None, Some(&s1.id), "user", "cari laptop", "", None);
+        set_session_interrupted(
+            &store,
+            None,
+            Some(&s1.id),
+            Some(InterruptedCheckpoint {
+                original_prompt: "cari laptop di blibli".to_string(),
+                reason: "timeout".to_string(),
+                at: now_unix_ms(),
+                surface: "ask".to_string(),
+                steps: vec![InterruptedStep {
+                    tool: "web_fetch".to_string(),
+                    args: "https://blibli.com".to_string(),
+                    summary: "HTTP 403".to_string(),
+                    ok: false,
+                }],
+                partial_note: String::new(),
+            }),
+        );
+
+        let s2 = session_create(&store, None, Some("Jadwal"));
+        convo_remember_in_session(&store, None, Some(&s2.id), "user", "jadwal besok", "", None);
+
+        assert_eq!(active_session_id(&store), s2.id);
+        assert_eq!(convo_load_for_session(&store, Some(&s1.id)).len(), 1);
+        assert_eq!(convo_load_for_session(&store, Some(&s2.id)).len(), 1);
+        assert!(get_session_interrupted(&store, Some(&s1.id)).is_some());
+        assert!(get_session_interrupted(&store, Some(&s2.id)).is_none());
+
+        session_switch(&store, None, &s1.id);
+        assert_eq!(active_session_id(&store), s1.id);
+        assert_eq!(convo_recent(&store, 5)[0].text, "cari laptop");
+        assert!(get_session_interrupted(&store, None).is_some());
+
+        let next = session_delete(&store, None, &s1.id);
+        assert_eq!(next, s2.id);
+        assert_eq!(active_session_id(&store), s2.id);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expired_checkpoint_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("selabar-sess-ttl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = StoreManager::new_in_dir(&dir);
+
+        let s = session_create(&store, None, Some("Old"));
+        set_session_interrupted(
+            &store,
+            None,
+            Some(&s.id),
+            Some(InterruptedCheckpoint {
+                original_prompt: "lama".to_string(),
+                reason: "stop".to_string(),
+                at: now_unix_ms() - INTERRUPTED_TTL_MS - 10_000,
+                surface: "ask".to_string(),
+                steps: Vec::new(),
+                partial_note: String::new(),
+            }),
+        );
+        assert!(get_session_interrupted(&store, Some(&s.id)).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

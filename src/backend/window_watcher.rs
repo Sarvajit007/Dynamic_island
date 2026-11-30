@@ -55,16 +55,30 @@ const INVALID_HANDLE_VALUE: isize = -1;
 const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
 
-const TUCK_BROWSERS: [&str; 9] = [
+const TUCK_BROWSERS: [&str; 23] = [
     "chrome",
     "msedge",
     "brave",
     "firefox",
     "opera",
+    "opera_gx",
     "vivaldi",
     "arc",
     "zen",
     "zenbrowser",
+    "ardia",
+    "dia",
+    "helium",
+    "comet",
+    "thorium",
+    "chromium",
+    "floorp",
+    "librewolf",
+    "waterfox",
+    "yandex",
+    "sidekick",
+    "maxthon",
+    "duckduckgo",
 ];
 
 const EXAM_APPS: [&str; 2] = ["safeexambrowser", "safeexambrowser.client"];

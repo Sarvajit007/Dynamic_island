@@ -12,7 +12,7 @@ SelaBar is a single-repo Rust workspace producing two Windows GUI binaries and o
 |---|---|---|
 | `selabar_lib` | `src/lib.rs` | Core runtime: single-instance mutex, backend thread wiring, `NotchApp`, Direct2D overlay host |
 | `SelaBar.exe` | `src/main.rs` | Main tray/notch executable (`windows_subsystem = "windows"`). Supports `--uninstall` and `--uninstall-silent` CLI flags |
-| `SelaBar-Setup.exe` | `src/bin/setup.rs` | Self-extracting native Win32 installer (`--features setup-payload` embeds compressed `SelaBar.exe`), registers Uninstall/App Paths/Start Menu/Desktop/Autostart |
+| `SelaBar-Setup.exe` | `src/bin/setup.rs` | Self-extracting dark-obsidian Direct2D installer (`--features setup-payload` embeds compressed `SelaBar.exe`, embedded `logo.png` & app icon, Windows dark titlebar, inline completion screen, `--silent`/`--dir` CLI support), registers Uninstall/App Paths/Start Menu/Desktop/Autostart |
 | `toast_probe` | `src/bin/toast_probe.rs` | Dev diagnostic utility for inspecting Windows notification database (`wpndatabase.db`) |
 
 ### Module Directory Map
@@ -30,14 +30,14 @@ src/
 │   ├── updater.rs           # GitHub Releases auto-check (API + rate-limit-free redirect fallback) & installer download
 │   ├── display.rs           # Multi-monitor enumeration, DPI/notch scaling, MyDockFinder Z-order & Y-top lock
 │   ├── click_through.rs     # Per-rect WS_EX_TRANSPARENT hit-test poller, OutsideClick detection, top-band CursorMoved filtering
-│   ├── window_watcher.rs    # Fullscreen hide, browser tuck, 5s-cached SafeExamBrowser process detection
+│   ├── window_watcher.rs    # Fullscreen hide, modern browser tuck (Chrome/Edge/Zen/Arc/Ardia/Dia/etc.), 5s-cached SafeExamBrowser detection
 │   ├── privacy.rs           # Real-time mic (thread-local CoreAudio enumerator) + camera (MediaFoundation callback + throttled ConsentStore)
 │   ├── smtc.rs              # Windows SMTC watcher (cached SessionManager, change-only thumbnail decode, debounced play/pause)
 │   ├── audio_out.rs         # CoreAudio output device enumeration, master volume, default endpoint switching
 │   ├── lrc.rs               # Synced lyrics fetcher (LRCLIB + NetEase fallback) & LRC timestamp parser
 │   ├── notif.rs             # Windows Notification Listener (mtime+WAL-gated wpndatabase.db SQLite watcher, WhatsApp/VoIP detection)
 │   ├── clipboard.rs         # Clipboard history watcher + image/text capture
-│   ├── screenshot.rs        # Screenshot folder watcher (mtime-gated dir scan, captures new screenshots into Capture popup)
+│   ├── screenshot.rs        # Screenshot folder watcher + silent BitBlt full-screen capture to cache for Ctrl+Alt+Z AI analysis
 │   ├── drop_target.rs       # OLE IDropTarget for drag-and-drop onto Files/Shelf/Chat
 │   ├── ocr.rs               # Windows WinRT Media.Ocr screen-region text extraction
 │   ├── ui_auto.rs           # Windows UI Automation browser/app snapshot, RuntimeId anti-shift click, fill/select/scroll
@@ -45,7 +45,7 @@ src/
 │   ├── rates.rs             # AI usage limit probes (Claude / Codex local logs)
 │   ├── approval_gate.rs     # Internal async approval gate + agent completion chime
 │   ├── pipe_server.rs       # Named Pipe IPC (`\\.\pipe\SelaBarApproval` / legacy) for external tool approvals
-│   ├── system.rs            # ShellExecute, autostart Run/StartupApproved, battery, live CPU/RAM, title-first VoIP call scan, app index
+│   ├── system.rs            # ShellExecute, autostart, battery/CPU/RAM, VoIP scan, app index, smart app-first meeting join (Teams/Zoom/Meet)
 │   ├── win.rs               # Low-level Win32 helpers (battery, paste target, working set trim)
 │   └── logfile.rs           # Rotating `%APPDATA%\SelaBar\selabar.log` appender (256 KB cap)
 ├── logic/
@@ -53,7 +53,7 @@ src/
 │   ├── harness.rs           # Agent tool execution, Auto vs Manual safety classifier, PowerShell/browser/app/web dispatch
 │   ├── executor.rs          # High-level Voice / Ask / Chat orchestration, STT->LLM->TTS loop, goodbye exit detection
 │   ├── intent.rs            # Fast local intent router (open app/URL, media, volume, timer, reminder, focus, calendar)
-│   ├── ask.rs               # Local instant answers (date/time, math, conversions, Indonesian date formatter)
+│   ├── ask.rs               # Local instant answers (date/time, inline iPhone-style '=' math evaluator `eval_inline_math`, macOS Spotlight app launcher `match_spotlight_app`, conversions, Indonesian date formatter)
 │   ├── lyrics.rs            # Timeline extrapolation, seek-lock, LRC active-line index, per-track offset store
 │   ├── memory.rs            # Persistent user memory snippets (`dnMemory`) injected into AI context
 │   └── holidays.rs          # Indonesian national holiday lookup table for Calendar tab
@@ -71,16 +71,16 @@ src/
     ├── window.rs            # Win32 WS_EX_LAYERED host, DIB surface, dirty-band UpdateLayeredWindowIndirect, WM_ACTIVATE close, adaptive timer
     ├── d2d.rs               # Direct2D ID2D1DCRenderTarget + DirectWrite Geist font engine + cached brushes/layouts/bitmaps
     ├── mod.rs               # NotchApp state machine, spring physics, event dirty gating, idle tick, frame cadence scheduler
-    ├── closed_strip.rs      # Closed 30px notch (hardware moments, call bar, focus bar, music/lyrics/equalizer, 24h/12h clock, privacy dots)
-    ├── top_bar.rs           # Expanded tab bar (Glance, Desk, Files, Music, Calendar, Chat, Notifs, Pin, Settings)
-    ├── popups.rs            # Overlay popups: Voice, Ask, Approval, Notification/Call, Reminder, Capture, WhisperSetup, CalendarAlert
+    ├── closed_strip.rs      # Closed 30px notch / 32px floating Island (hardware moments, call bar, focus bar, music/lyrics/equalizer, 24h/12h clock, privacy dots)
+    ├── top_bar.rs           # Expanded top tab bar (Notch mode) & bottom-center dot->logo hover dock (Island mode)
+    ├── popups.rs            # Overlay popups (Notch or floating Island): minimalist Ask pill (mascot + live '=' math + 4-dot loader), Voice, Approval, Notification/Call, Reminder, Capture, WhisperSetup, CalendarAlert
     ├── companion.rs         # Animated SVG companion mascot renderer (ghost, cat, blob, clover, droid, alien, cloud, custom photo)
     ├── icons.rs             # Embedded Lucide SVG icon set rasterized via usvg/resvg/tiny-skia
     ├── particles.rs         # Ambient particle buffers for status/AI usage cards
     ├── widgets.rs           # HitRegistry, TextInputState, ScrollState, switches, segmented controls, pill/icon buttons
     └── tabs/
         ├── home.rs          # Glance cards (Companion, Music, Tasks, Status, AI Usage, Clock) + Desk (Focus & Reminders)
-        ├── music.rs         # Compact Music tab, synced lyrics scroll, album tint, Audio Output Device picker popover
+        ├── music.rs         # Compact Music tab, non-truncating adaptive/wrapped synced lyrics, title/artist marquee, album tint, Audio Output Device picker popover
         ├── files.rs         # Shelf, Clipboard history, Pinned files, File search
         ├── calendar.rs      # Monthly calendar grid, Indonesian holidays, daily agenda + quick-add
         ├── conversation.rs  # Persistent Chat AI tab with command execution pills, image attachment, live thinking state
@@ -143,7 +143,9 @@ Top-level JSON keys stored in `store.json`:
 | `clipboardHistory` | `Vec<ClipboardEntry>` | `{ id, kind ("text"\|"image"\|"link"), text, dataUrl, at, pinned }` |
 | `pins` | `Vec<PinnedFile>` | `{ id, path, name, isDir, at }` |
 | `shelf` | `Vec<ShelfItem>` | `{ id, path, name, isDir, size, at }` |
-| `dnConvo` | `Vec<ConvoEntry>` | `{ id, role ("user"\|"assistant"), text, at, image? }` |
+| `dnConvo` | `Vec<ConvoEntry>` | Active session message mirror: `{ role ("user"\|"assistant"), text, at, cmd?, cmd_ok? }` |
+| `dnSessions` | `Vec<ChatSession>` | Isolated Chat/Ask sessions (`id`, `title`, `created_at`, `updated_at`, `entries`, `interrupted?: InterruptedCheckpoint` with 6h TTL; auto-migrated from legacy `dnConvo`) |
+| `dnActiveSessionId` | `String` | Currently active session ID (defaults to `"s-default"` or first session) |
 | `dnNotifList` | `Vec<NotifEntry>` | `{ id, app, rawApp, title, body, launch, profile, site, jid, at, read, chat, logo, actions, inputs }` |
 | `dnSearchResults` | `Vec<Value>` | Cached recent file search results |
 | `dnMemory` | `Vec<Value>` | Persistent assistant memory notes (`logic/memory.rs`) |
@@ -167,6 +169,7 @@ Top-level JSON keys stored in `store.json`:
 | `albumTint` | `bool` | `true` | Tint notch accent from active album art |
 | `startOnBoot` | `bool` | `true` | Synced with `HKCU\...\Run\SelaBar` on startup & toggle |
 | `notchStyle` | `String` | `"black"` | `"black"` \| `"glass"` (legacy `"translucent"` -> `"glass"`, forces `hideInScreenshots=true`) |
+| `shellMode` | `String` | `"notch"` | `"notch"` (top-flush concave ears) \| `"island"` (borderless pure-black `#000000` floating 4-corner Dynamic Island at `y=10px`, all popups as Island, expand-downward hover tab dock, 2-finger trackpad horizontal tab slide, and `120×4px` flush browser tuck) |
 | `dockSide` | `String` | `"bottom"` | Layout metadata |
 | `dockSize` | `String` | `"default"` | Layout metadata |
 | `notchSize` | `String` | `"default"` | `"small"` (0.86x) \| `"default"` (1.0x) \| `"large"` (1.14x) |
@@ -192,6 +195,7 @@ Top-level JSON keys stored in `store.json`:
 | `hotkeyDictate` | `String` | `"Ctrl+Alt+D"` | Dictation-to-active-app hotkey |
 | `hotkeyAsk` | `String` | `"Ctrl+Alt+C"` | Quick Ask popup hotkey |
 | `hotkeyChat` | `String` | `"Alt+C"` | Open Chat AI tab hotkey |
+| `hotkeyScreenAi` | `String` | `"Ctrl+Alt+Z"` | Silent fullscreen capture directly sent to Chat AI (`screen-ai-*.png` in cache) |
 | `dnRouterBaseUrl` | `String` | `""` | **Must stay empty on fresh install** (placeholder UI hints `http://127.0.0.1:11434`) |
 | `dnRouterKeySealed` | `String` | `""` | DPAPI-encrypted Local Router API key (plaintext `dnRouterKey` auto-migrated & stripped) |
 | `dnRouterModel` | `String` | `""` | Local Router model ID (also optional `dnRouterVoiceModel`, `dnRouterConvoModel`) |
@@ -213,7 +217,7 @@ Unknown keys in `settings` are preserved via `#[serde(flatten)] pub extra: HashM
 1. **DIB + Dirty-Band Rendering**:
    - Window canvas is logical `1140×410 * eff_scale` (`eff_scale = monitor_dpi_scale * notch_ui_scale`), centered at `y = monitor.phys_y`.
    - `d2d.begin_frame_region(hdc, phys_w, bind_bottom_phys, scale)` binds ONLY the top `[0..phys_w, 0..bind_bottom_phys)` strip of `mem_dc`.
-   - When closed (`!is_open && !popup && sp_h <= 34`), `predicted_dirty_bottom` is `64.0` DIP (~6.4×–11× fewer cleared/composited pixels), uploaded via `UpdateLayeredWindowIndirect` with `prcDirty`. If an event expands the notch mid-frame, a clean full-height repaint runs once with transient click triggers cleared.
+   - When closed (`!is_open && !popup && sp_h <= 34`), `predicted_dirty_bottom` is `64.0` DIP in Notch mode or `76.0` DIP in Island mode (~5.4×–11× fewer cleared/composited pixels), uploaded via `UpdateLayeredWindowIndirect` with `prcDirty`. If an event expands the notch mid-frame, a clean full-height repaint runs once with transient click triggers cleared.
 2. **Tiered Adaptive Frame Cadence (`FrameDirectives::frame_interval_ms`)**:
    - **16 ms (~60 FPS)**: All open-notch / popup / spring / active interaction states (`shown_open || spring_anim || hardware_moment || close_after_ms || voice/ask/thinking`), ensuring tab switches, Reminder card drawers, bell swing, clock pulse, and particles stay completely fluid.
    - **55 ms (~18 FPS)**: Closed-strip passive animations (3-bar equalizer during media/livestream playback, active call timer, focus timer) paired with `64 DIP` top-strip dirty upload.
@@ -253,7 +257,7 @@ Unknown keys in `settings` are preserved via `#[serde(flatten)] pub extra: HashM
 
 ### Provider Resolution & Transport (`router.rs`)
 - Supports 3 independent provider slots: **Local Router** (`dnRouterBaseUrl`), **Gemini AI Studio** (`dnGeminiKeySealed`, OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`), and **OpenAI-Compatible** (`dnOpenaiBaseUrl`).
-- Ordering honors `dnAiPrimaryProvider` (`auto` | `router` | `gemini` | `openai`), demoting any provider in a 60-second rate-limit cooldown (`HTTP 429/402` or `RESOURCE_EXHAUSTED` / `insufficient_quota`).
+- Ordering honors `dnAiPrimaryProvider` (`auto` | `router` | `gemini` | `openai`), demoting any provider in a 60-second rate-limit cooldown (`HTTP 429/402` or explicit `error` object containing `RESOURCE_EXHAUSTED` / `insufficient_quota` / `rate limit`). HTTP `2xx` responses with non-empty `choices` are never flagged as rate limits even if reply text describes a downstream target limit (e.g. from `web_fetch`).
 - **Pooled HTTP Clients**:
   - Loopback URLs (`127.0.0.1`, `localhost`, `[::1]`) use a dedicated `reqwest::Client` with **`.no_proxy()`**, `connect_timeout = 8s`, `timeout = 90s` so Windows system proxies/VPNs never hijack local routers and long agent turns never fail prematurely at 25s.
   - Remote HTTPS URLs use `connect_timeout = 12s`, `timeout = 90s`.
@@ -269,6 +273,7 @@ Unknown keys in `settings` are preserved via `#[serde(flatten)] pub extra: HashM
   - `manual`: Prompts user before every OS/UI/shell action.
   - `auto`: Auto-approves safe read-only PowerShell pipelines (including `Start-Sleep`, safe `Where-Object { ... }` filters without side-effect cmdlets), `type_text`, safe `press_key`, and `browser_act`, while still gating destructive/system-modifying commands (file deletion, registry writes, process kills, downloads/exec, sending external messages if unconfirmed).
 - **Unified Voice & Chat Tool UI (`popups.rs`, `conversation.rs`)**: Both Voice popup and Chat AI tab display live tool/command execution using the same dark `$ <cmd>` pill + amber spinner / `✓ Done` / `× Gagal` status badges and `Thinking` pill.
+- **Interrupted Execution Checkpoints & Multi-Session Isolation (`executor.rs`, `router.rs`)**: `RunCheckpointGuard` persists an `InterruptedCheckpoint` (`original_prompt`, failure/stop `reason`, up to 8 tool step summaries) into the active `ChatSession` whenever a run fails mid-way or is cancelled/aborted via **Stop** (`AskRunController` / `ask_ctrl` & `convo_ctrl`). Subsequent `"lanjutin"` / **`↻ Lanjut`** runs inject `[KONTEKS EKSEKUSI TERHENTI SEBELUMNYA]` into the system prompt; Chat AI (`conversation.rs`) supports creating/switching/deleting isolated sessions (`+ Baru`, `[Session ▾]`, `/new`).
 
 ---
 
@@ -280,7 +285,7 @@ cd "d:\project liburan\pet widget\desknotch-rust"
 cargo test --all-targets --offline
 
 # Build release SelaBar.exe + self-extracting SelaBar-Setup.exe + portable zip + SHA256SUMS.txt
-powershell -ExecutionPolicy Bypass -File ".\scripts\package-release.ps1" -Version "0.2.0" -Offline
+powershell -ExecutionPolicy Bypass -File ".\scripts\package-release.ps1" -Version "0.3.0" -Offline
 ```
 
 Release artifacts are written to `dist/`:
@@ -294,7 +299,7 @@ Release artifacts are written to `dist/`:
 ## 8. Regression Invariants Checklist (Do Not Break)
 
 1. **No hardcoded personal endpoints or keys**: `Settings::default().dn_router_base_url` must remain `""`; never embed keys or local ports in code/docs.
-2. **Closed-strip lyrics centering & dynamic width**: Closed notch widens dynamically (`clamp(mid_px + 190, 240, 1000)`) and keeps lyrics centered between equalizer and clock/privacy dots.
+2. **Closed-strip geometry, lyrics centering & dynamic width**: Compact Island idle baseline is `172×30px` (`184px` for `12h`/low-battery, `196px` for media/focus), Notch baseline is `240×30px`; closed strip widens dynamically (`clamp(mid_px + 190, min_w, 1000)` with `min_w = 196` Island / `240` Notch) and keeps lyrics centered between equalizer and clock/privacy dots.
 3. **Single-toggle SMTC Play/Pause**: Never chain `TryTogglePlayPauseAsync` or `VK_MEDIA_PLAY_PAUSE` after an explicit `TryPauseAsync`/`TryPlayAsync` succeeds, and keep 380ms debounce.
 4. **Start with Windows reliability**: Always sync `HKCU\...\Run\SelaBar` on launch AND clear `StartupApproved\Run` + legacy `DeskNotch`.
 5. **MyDockFinder Z-order & Y-lock**: Never let `WM_WINDOWPOSCHANGING` accept `y > monitor.top`, and keep `shell_flyout_above` restricted to genuine `>= 200x200` `MultitaskingViewFrame`/`ScreenClippingHost`.

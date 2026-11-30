@@ -54,6 +54,7 @@ pub fn help_text() -> String {
         "/model-chat <nama> - sama dengan /model chat",
         "/models - sama dengan /model",
         "/clear - hapus memori percakapan",
+        "/new [judul] - buat sesi chat baru yang terpisah",
         "/memory - lihat/kelola memori jangka panjang AI (list|add|del|clear)",
         "/term <perintah> - jalankan perintah shell (minta izin dulu)",
     ]
@@ -236,6 +237,15 @@ pub async fn run_command(svc: &BackendServices, name: &str, args: &str) -> Strin
         "clear" => {
             convo_clear(&svc.store, Some(&svc.ui));
             "Percakapan dihapus.".to_string()
+        }
+        "new" | "baru" => {
+            let title = args.trim();
+            let sess = crate::logic::router::session_create(
+                &svc.store,
+                Some(&svc.ui),
+                if title.is_empty() { None } else { Some(title) },
+            );
+            format!("Sesi baru dibuat: {}", sess.title)
         }
         "memory" | "memori" => do_memory(svc, args),
         "term" => do_term(svc, args).await,

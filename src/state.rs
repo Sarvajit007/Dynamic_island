@@ -11,6 +11,9 @@ fn default_false() -> bool {
 fn default_notch_style() -> String {
     "black".to_string()
 }
+fn default_shell_mode() -> String {
+    "notch".to_string()
+}
 fn default_dock_side() -> String {
     "bottom".to_string()
 }
@@ -62,6 +65,9 @@ fn default_hotkey_ask() -> String {
 fn default_hotkey_chat() -> String {
     "Alt+C".to_string()
 }
+fn default_hotkey_screen_ai() -> String {
+    "Ctrl+Alt+Z".to_string()
+}
 fn default_ai_access_mode() -> String {
     "auto".to_string()
 }
@@ -111,6 +117,8 @@ pub struct Settings {
     pub start_on_boot: bool,
     #[serde(default = "default_notch_style")]
     pub notch_style: String,
+    #[serde(default = "default_shell_mode")]
+    pub shell_mode: String,
     #[serde(default = "default_dock_side")]
     pub dock_side: String,
     #[serde(default = "default_dock_size")]
@@ -161,6 +169,8 @@ pub struct Settings {
     pub hotkey_ask: String,
     #[serde(default = "default_hotkey_chat")]
     pub hotkey_chat: String,
+    #[serde(default = "default_hotkey_screen_ai")]
+    pub hotkey_screen_ai: String,
     #[serde(default = "default_router_url")]
     pub dn_router_base_url: String,
     #[serde(default)]
@@ -209,6 +219,7 @@ impl Default for Settings {
             album_tint: true,
             start_on_boot: true,
             notch_style: default_notch_style(),
+            shell_mode: default_shell_mode(),
             dock_side: default_dock_side(),
             dock_size: default_dock_size(),
             notch_size: default_notch_size(),
@@ -234,6 +245,7 @@ impl Default for Settings {
             hotkey_dictate: default_hotkey_dictate(),
             hotkey_ask: default_hotkey_ask(),
             hotkey_chat: default_hotkey_chat(),
+            hotkey_screen_ai: default_hotkey_screen_ai(),
             dn_router_base_url: default_router_url(),
             dn_router_key_sealed: String::new(),
             dn_router_key: String::new(),
@@ -336,6 +348,9 @@ impl Settings {
         if self.hotkey_chat.trim().is_empty() {
             self.hotkey_chat = default_hotkey_chat();
         }
+        if self.hotkey_screen_ai.trim().is_empty() {
+            self.hotkey_screen_ai = default_hotkey_screen_ai();
+        }
         if self.dn_ai_access_mode.trim().eq_ignore_ascii_case("manual") {
             self.dn_ai_access_mode = "manual".to_string();
         } else {
@@ -348,6 +363,11 @@ impl Settings {
             self.time_format = "12h".to_string();
         } else {
             self.time_format = "24h".to_string();
+        }
+        if self.shell_mode.trim().eq_ignore_ascii_case("island") {
+            self.shell_mode = "island".to_string();
+        } else {
+            self.shell_mode = "notch".to_string();
         }
         if self.companion_sleeps == "time" || self.companion_sleeps.trim().is_empty() {
             self.companion_sleeps = default_companion_sleeps();
@@ -367,6 +387,10 @@ impl Settings {
 
     pub fn is_24h(&self) -> bool {
         self.time_format != "12h"
+    }
+
+    pub fn is_island(&self) -> bool {
+        self.shell_mode == "island"
     }
 
     pub fn accent_hex(&self) -> &'static str {
@@ -502,6 +526,50 @@ pub struct ConvoEntry {
     pub cmd: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmd_ok: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InterruptedStep {
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InterruptedCheckpoint {
+    #[serde(default)]
+    pub original_prompt: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub at: i64,
+    #[serde(default)]
+    pub surface: String,
+    #[serde(default)]
+    pub steps: Vec<InterruptedStep>,
+    #[serde(default)]
+    pub partial_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatSession {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(default)]
+    pub entries: Vec<ConvoEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<InterruptedCheckpoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -684,5 +752,13 @@ mod tests {
         assert_eq!(format_hhmm_str("12:00", false), "12:00 PM");
         assert_eq!(format_hhmm_str("21:45", true), "21:45");
         assert_eq!(format_hhmm_str("21:45", false), "9:45 PM");
+    }
+
+    #[test]
+    fn shell_mode_defaults_to_notch_and_accepts_island() {
+        assert!(!Settings::default().is_island());
+        assert_eq!(Settings::from_value(&json!({})).shell_mode, "notch");
+        assert!(Settings::from_value(&json!({ "shellMode": "island" })).is_island());
+        assert!(!Settings::from_value(&json!({ "shellMode": "invalid" })).is_island());
     }
 }

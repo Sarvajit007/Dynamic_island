@@ -122,6 +122,7 @@ pub fn run() {
     let window_watcher = WindowWatcher::new();
     let approval = ApprovalGate::new();
     let ask_ctrl = Arc::new(AskRunController::new());
+    let convo_ctrl = Arc::new(AskRunController::new());
     let ocr = WinRtOcr::new().ok().map(Arc::new);
     let voice = Arc::new(VoiceManager::new());
 
@@ -132,6 +133,7 @@ pub fn run() {
         window_watcher: window_watcher.clone(),
         approval: approval.clone(),
         ask_ctrl,
+        convo_ctrl,
         ocr,
         voice: Arc::clone(&voice),
         rt: rt.handle().clone(),

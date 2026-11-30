@@ -179,9 +179,14 @@ impl VoiceManager {
         let done_cell = Arc::clone(&self.pending_done);
         let buffer_clone = Arc::clone(&buffer);
         let current_mic_ref = Arc::clone(&self.current_mic);
+        let session_gen_ref = Arc::clone(&self.session_gen);
         let ui_c = ui.clone();
 
         let capture = MicCapture::start(move |chunk| {
+            // Hard stop: ignore every audio callback immediately once cancelled or superseded.
+            if session_gen_ref.load(Ordering::SeqCst) != gen {
+                return;
+            }
             let (rms, _is_speech, finished) = detector.process_chunk(chunk);
 
             // Compute 5-bar visual level (scaled smoothly like dn-voice-ptt.js)
@@ -199,6 +204,9 @@ impl VoiceManager {
             }
 
             if let Some(reason) = finished {
+                if session_gen_ref.load(Ordering::SeqCst) != gen {
+                    return;
+                }
                 if let Ok(mut done_guard) = done_cell.lock() {
                     if let Some(cb) = done_guard.take() {
                         if let Ok(mut mg) = current_mic_ref.lock() {
@@ -207,6 +215,9 @@ impl VoiceManager {
                                 // Drop cpal::Stream off the cpal_wasapi_in callback thread to avoid self-join deadlock
                                 std::thread::spawn(move || drop(cap));
                             }
+                        }
+                        if session_gen_ref.load(Ordering::SeqCst) != gen {
+                            return;
                         }
                         let samples = buffer_clone
                             .lock()
@@ -220,6 +231,18 @@ impl VoiceManager {
 
         if let Ok(mut guard) = self.current_mic.lock() {
             *guard = Some(capture);
+        }
+        // Guard against cancel_all_voice() racing while MicCapture::start was opening WASAPI.
+        if self.session_gen.load(Ordering::SeqCst) != gen {
+            if let Ok(mut guard) = self.current_mic.lock() {
+                if let Some(cap) = guard.take() {
+                    cap.stop();
+                    std::thread::spawn(move || drop(cap));
+                }
+            }
+            if let Ok(mut guard) = self.pending_done.lock() {
+                *guard = None;
+            }
         }
 
         Ok(gen)

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 const ENDPOINT: &str = "https://lrclib.net";
-const UA: &str = "SelaBar/0.2.0 (lyrics)";
+const UA: &str = "SelaBar/0.3.0 (lyrics)";
 const CACHE_CAP: usize = 25;
 
 #[derive(Clone)]

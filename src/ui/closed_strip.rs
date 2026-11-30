@@ -41,16 +41,20 @@ pub struct ClosedStripAction {
     pub expand_clicked: bool,
 }
 
-/// Computes target closed shell width (`240px` baseline, dynamically widened to `clamp(mid_px + 190, 240, 1000)` when `#dn-lyr-mid` is active).
-pub fn target_closed_width(d2d: &mut D2dEngine, state: &ClosedStripState<'_>) -> f32 {
+/// Computes target closed shell width (`172px` compact Island baseline, `240px` Notch baseline, dynamically widened to `clamp(mid_px + 190, min_w, 1000)` when `#dn-lyr-mid` is active).
+pub fn target_closed_width(
+    d2d: &mut D2dEngine,
+    state: &ClosedStripState<'_>,
+    is_island: bool,
+) -> f32 {
     if state.tucked {
-        return 240.0;
+        return if is_island { 120.0 } else { 240.0 };
     }
     if state.hardware_moment.is_some() {
-        return 264.0;
+        return if is_island { 244.0 } else { 264.0 };
     }
     if state.active_call.is_some() {
-        return 260.0;
+        return if is_island { 244.0 } else { 260.0 };
     }
     if state.lyrics.mid_active(state.closed_lyrics_enabled) {
         if let Some(m) = state.media {
@@ -58,9 +62,26 @@ pub fn target_closed_width(d2d: &mut D2dEngine, state: &ClosedStripState<'_>) ->
                 let mid = state.lyrics.current_line_text();
                 let st = TextStyle::default().size(11.0).medium().nowrap();
                 let (tw, _) = d2d.measure_text(mid, 780.0, &st);
-                return (tw + 190.0).clamp(240.0, 1000.0);
+                let min_w = if is_island { 196.0 } else { 240.0 };
+                return (tw + 190.0).clamp(min_w, 1000.0);
             }
         }
+    }
+    if is_island {
+        if state.focus_running
+            || state
+                .media
+                .is_some_and(|m| !m.title.trim().is_empty())
+        {
+            return 196.0;
+        }
+        let low_bat = state
+            .battery_pct
+            .is_some_and(|p| p <= 20 && !state.battery_charging);
+        if !state.is_24h || low_bat {
+            return 184.0;
+        }
+        return 172.0;
     }
     240.0
 }
@@ -71,6 +92,7 @@ pub fn draw_closed_strip(
     notch_rect: Rect,
     bottom_radius: f32,
     ear_radius: f32,
+    is_island: bool,
     state: &ClosedStripState<'_>,
     input: &UiInput,
 ) -> ClosedStripAction {
@@ -89,8 +111,14 @@ pub fn draw_closed_strip(
         return act;
     }
 
-    d2d.push_notch_clip(notch_rect, bottom_radius, ear_radius);
-    let inner = Rect::new(notch_rect.x + 16.0, notch_rect.y, (notch_rect.w - 32.0).max(40.0), notch_rect.h);
+    d2d.push_notch_clip(notch_rect, bottom_radius, ear_radius, is_island);
+    let pad_x = if notch_rect.w < 210.0 { 13.0 } else { 16.0 };
+    let inner = Rect::new(
+        notch_rect.x + pad_x,
+        notch_rect.y,
+        (notch_rect.w - pad_x * 2.0).max(40.0),
+        notch_rect.h,
+    );
     let t = input.now_ms as f32 / 1000.0;
 
     // 1. Transient Hardware / Privacy Moment (1600ms)

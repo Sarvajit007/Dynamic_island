@@ -488,9 +488,19 @@ pub fn draw_calendar(
 
             let meeting = system::detect_meeting_link(&ev.note)
                 .or_else(|| system::detect_meeting_link(&ev.title));
+            let display_title = if let Some(ref lk) = meeting {
+                let stripped = ev.title.replace(&lk.url, "").trim().to_string();
+                if stripped.is_empty() {
+                    lk.provider.label().to_string()
+                } else {
+                    stripped
+                }
+            } else {
+                ev.title.clone()
+            };
             let join_w = if meeting.is_some() { 48.0 } else { 0.0 };
             d2d.draw_text(
-                &ev.title,
+                &display_title,
                 Rect::new(
                     pill.right() + 8.0,
                     row.y,

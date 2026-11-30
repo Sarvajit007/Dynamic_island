@@ -134,6 +134,7 @@ pub struct BackendServices {
     pub window_watcher: WindowWatcher,
     pub approval: ApprovalGate,
     pub ask_ctrl: Arc<AskRunController>,
+    pub convo_ctrl: Arc<AskRunController>,
     pub ocr: Option<Arc<WinRtOcr>>,
     pub voice: Arc<VoiceManager>,
     pub rt: tokio::runtime::Handle,

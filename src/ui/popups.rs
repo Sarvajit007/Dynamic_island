@@ -1,11 +1,11 @@
 use crate::backend::{approval_gate, clipboard, ocr, screenshot, system, BackendServices};
 use crate::events::{
-    ApprovalRequest, MeetingLink, NotifPayload, PrivacySnapshot, PttMode, ScheduleProposal,
+    ApprovalRequest, MeetingLink, NotifPayload, PrivacySnapshot, ScheduleProposal,
     StepProgress, UiEvent, VoiceStepStatus,
 };
-use crate::logic::ask::{self, ASK_CHIPS};
+use crate::logic::ask;
 use crate::logic::executor;
-use crate::state::{now_unix_ms, ReminderItem, Settings};
+use crate::state::{now_unix_ms, InterruptedCheckpoint, ReminderItem, Settings};
 use crate::ui::companion::{CompanionMood, CompanionRenderer, CompanionState};
 use crate::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
 use crate::ui::icons::IconId;
@@ -132,6 +132,7 @@ pub struct PopupUiState {
     pub rename_input: TextInputState,
     pub notif_reply_input: TextInputState,
     pub next_run_id: u64,
+    pub math_copied_until_ms: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -281,23 +282,6 @@ fn is_voice_error(status: &str) -> bool {
     status.eq_ignore_ascii_case("error") || status.eq_ignore_ascii_case("Gagal")
 }
 
-fn measure_ask_chip_rows(d2d: &mut D2dEngine, max_w: f32) -> usize {
-    let st = TextStyle::default().size(10.5).medium();
-    let mut cx = 0.0_f32;
-    let mut rows = 1usize;
-    for chip in ASK_CHIPS.iter() {
-        let (tw, _) = d2d.measure_text(chip, 300.0, &st);
-        let cw = tw + 18.0;
-        if cx > 0.0 && cx + cw > max_w {
-            rows += 1;
-            cx = cw + 6.0;
-        } else {
-            cx += cw + 6.0;
-        }
-    }
-    rows
-}
-
 fn notif_effective_body<'a>(payload: &'a NotifPayload, buf: &'a mut String) -> &'a str {
     if payload.is_call && payload.body.trim().is_empty() {
         *buf = format!("Panggilan masuk • {}", payload.app);
@@ -323,12 +307,12 @@ pub fn notif_popup_height(body_measured_h: f32, replying: bool) -> f32 {
 pub fn popup_target_size(
     popup: &PopupState,
     state: &PopupUiState,
+    has_ask_continue: bool,
     d2d: &mut D2dEngine,
 ) -> (f32, f32) {
     match popup {
         PopupState::None => (240.0, 30.0),
         PopupState::Ask {
-            query,
             answer,
             loading,
             proposal,
@@ -336,38 +320,70 @@ pub fn popup_target_size(
             inline_approval,
             ..
         } => {
-            let ask_w = 556.0;
-            let content_w = ask_w - 56.0 - 18.0;
+            let ask_w = 508.0;
+            let live_math = ask::eval_inline_math(&state.ask_input.text);
+            let live_spot = if live_math.is_none() && !*loading && answer.is_empty() {
+                ask::match_spotlight_app(&state.ask_input.text)
+            } else {
+                None
+            };
+            let right_pill_w = if live_math.is_some() {
+                68.0
+            } else if let Some(ref sp) = live_spot {
+                let lbl = format!("↵ Buka {}", sp.label);
+                let pill_st = TextStyle::default().size(10.5).semibold().nowrap();
+                (d2d.measure_text(&lbl, 160.0, &pill_st).0 + 22.0).clamp(76.0, 168.0)
+            } else {
+                0.0
+            };
+            let input_w = (ask_w - 52.0 - 48.0 - right_pill_w).max(120.0);
             let inp_st = TextStyle::default()
-                .size(12.0)
-                .color(Color::white(0.92))
-                .line_height(16.5);
-            let inp_h = if state.ask_input.multiline {
+                .size(14.0)
+                .color(Color::white(0.95))
+                .line_height(19.0);
+            let inp_h = if !state.ask_input.text.is_empty() {
                 state
                     .ask_input
-                    .measure_composer_height(d2d, content_w, 14.0, 66.0, &inp_st, 34.0, 86.0)
+                    .measure_composer_height(d2d, input_w, 0.0, 4.0, &inp_st, 34.0, 114.0)
             } else {
                 34.0
             };
-            let att_h = if !state.ask_attachments.is_empty() { 34.0 } else { 0.0 };
-            let composer_extra = (inp_h - 34.0) + att_h;
+            let top_bar_h = (inp_h + 18.0).max(52.0);
+            let att_h = if !state.ask_attachments.is_empty() { 30.0 } else { 0.0 };
+
             if inline_approval.is_some() {
-                return (ask_w, (192.0 + composer_extra).min(380.0));
+                return (ask_w, (top_bar_h + att_h + 136.0).min(360.0));
             }
-            let harness_extra = if !harness_cmd.is_empty() { 30.0 } else { 0.0 };
-            if answer.is_empty() && !*loading && query.is_empty() {
-                let chip_rows = measure_ask_chip_rows(d2d, content_w);
-                let base_h = if chip_rows <= 1 { 134.0 } else { 134.0 + (chip_rows as f32 - 1.0) * 30.0 };
-                (ask_w, (base_h + composer_extra).min(380.0))
-            } else if *loading && answer.is_empty() {
-                (ask_w, (134.0 + harness_extra + composer_extra).min(380.0))
+            let harness_h = if !harness_cmd.is_empty() { 34.0 } else { 0.0 };
+            if answer.is_empty() && harness_cmd.is_empty() && state.ask_attachments.is_empty() {
+                if *loading {
+                    return (ask_w, top_bar_h.max(54.0));
+                }
+                return (ask_w, top_bar_h);
+            }
+            if *loading && answer.is_empty() {
+                return (ask_w, (top_bar_h + att_h + harness_h + 12.0).min(360.0));
+            }
+            let body_w = ask_w - 36.0;
+            let st = TextStyle::default().size(12.2).line_height(17.5);
+            let (_, th) = if answer.is_empty() {
+                (0.0, 0.0)
             } else {
-                let st = TextStyle::default().size(12.0).line_height(17.0);
-                let (_, th) = d2d.measure_text(answer, content_w - 8.0, &st);
-                let extra = (if proposal.is_some() { 28.0 } else { 0.0 }) + harness_extra;
-                let h = (118.0 + th.min(126.0) + extra).clamp(150.0, 296.0);
-                (ask_w, (h + composer_extra).min(380.0))
-            }
+                d2d.measure_text(answer, body_w - 8.0, &st)
+            };
+            let prop_h = if proposal.is_some() { 30.0 } else { 0.0 };
+            let cont_h = if has_ask_continue
+                && !*loading
+                && inline_approval.is_none()
+                && (!answer.is_empty() || !harness_cmd.is_empty())
+            {
+                30.0
+            } else {
+                0.0
+            };
+            let ans_pad = if answer.is_empty() { 10.0 } else { 24.0 };
+            let total_h = top_bar_h + att_h + harness_h + th.min(140.0) + prop_h + cont_h + ans_pad;
+            (ask_w, total_h.clamp(top_bar_h, 360.0))
         }
         PopupState::Voice {
             status,
@@ -461,6 +477,7 @@ pub fn draw_popup(
     custom_photo: &str,
     accent: Color,
     privacy: &PrivacySnapshot,
+    active_interrupted: Option<&InterruptedCheckpoint>,
     comp_renderer: &mut CompanionRenderer,
     comp_state: &mut CompanionState,
     svc: &BackendServices,
@@ -475,14 +492,21 @@ pub fn draw_popup(
     if (privacy.mic || privacy.camera)
         && !matches!(
             popup,
-            PopupState::Meeting { .. } | PopupState::AgentCalendarAlert { .. }
+            PopupState::Meeting { .. }
+                | PopupState::AgentCalendarAlert { .. }
+                | PopupState::Ask { .. }
         )
     {
+        let priv_rx = if settings.is_island() {
+            notch_rect.right() - 24.0
+        } else {
+            notch_rect.right() - 12.0
+        };
         let _ = draw_privacy_dots(
             d2d,
             hits,
             "pop_priv",
-            notch_rect.right() - 12.0,
+            priv_rx,
             notch_rect.y + 12.0,
             privacy,
             input,
@@ -504,7 +528,58 @@ pub fn draw_popup(
             harness_ok,
             inline_approval,
         } => {
-            let comp_r = Rect::new(notch_rect.x + 16.0, notch_rect.y + 12.0, 32.0, 32.0);
+            state.ask_input.multiline = true;
+            state.ask_input.rich_paste = true;
+
+            // Live iPhone-style inline math ('=') & macOS Spotlight instant app launcher
+            let live_math = ask::eval_inline_math(&state.ask_input.text);
+            let copied_badge_active = input.now_ms < state.math_copied_until_ms;
+            let live_spotlight = if live_math.is_none()
+                && !copied_badge_active
+                && !*loading
+                && answer.is_empty()
+                && state.ask_attachments.is_empty()
+            {
+                ask::match_spotlight_app(&state.ask_input.text)
+            } else {
+                None
+            };
+
+            let spotlight_pill_info: Option<(String, f32)> = live_spotlight.as_ref().map(|sp| {
+                let lbl = format!("↵ Buka {}", sp.label);
+                let pill_st = TextStyle::default().size(10.5).semibold().nowrap();
+                let pw = (d2d.measure_text(&lbl, 160.0, &pill_st).0 + 20.0).clamp(76.0, 166.0);
+                (lbl, pw)
+            });
+
+            let input_x = notch_rect.x + 52.0;
+            let right_action_w = 48.0;
+            let right_pill_w = if live_math.is_some() || copied_badge_active {
+                68.0
+            } else if let Some((_, pw)) = &spotlight_pill_info {
+                *pw + 6.0
+            } else {
+                0.0
+            };
+            let input_w = (notch_rect.right() - input_x - right_action_w - right_pill_w).max(120.0);
+            let ask_txt_st = TextStyle::default()
+                .size(14.0)
+                .color(Color::white(0.95))
+                .line_height(19.0);
+            // Measure height for BOTH explicit newlines AND automatic soft-wrapping so text never clips!
+            let inp_h = if !state.ask_input.text.is_empty() {
+                state
+                    .ask_input
+                    .measure_composer_height(d2d, input_w, 0.0, 4.0, &ask_txt_st, 34.0, 114.0)
+            } else {
+                34.0
+            };
+            let top_bar_h = (inp_h + 18.0).max(52.0);
+            let top_cy = notch_rect.y + top_bar_h * 0.5;
+            let anchor_cy = notch_rect.y + 26.0;
+
+            // Left: SelaBar Companion Mascot (no divider line between mascot & input) — click to cycle
+            let comp_r = Rect::new(notch_rect.x + 14.0, anchor_cy - 15.0, 30.0, 30.0);
             comp_state.mood = if *loading || *harness_running {
                 CompanionMood::Think
             } else {
@@ -515,7 +590,7 @@ pub fn draw_popup(
                 hits,
                 "ask_comp",
                 comp_r,
-                28.0,
+                27.0,
                 &settings.avatar,
                 settings.accent_hex(),
                 custom_photo,
@@ -530,349 +605,178 @@ pub fn draw_popup(
                 &svc.ui,
             );
 
-            let lx = notch_rect.x + 56.0;
-            let lw = (notch_rect.right() - lx - 18.0).max(180.0);
-            let ly = notch_rect.y + 14.0;
-            state.ask_input.multiline = true;
-            state.ask_input.rich_paste = true;
-            let ask_txt_st = TextStyle::default()
-                .size(12.0)
-                .color(Color::white(0.92))
-                .line_height(16.5);
-            let inp_h = state.ask_input.measure_composer_height(
-                d2d,
-                lw,
-                14.0,
-                66.0,
-                &ask_txt_st,
-                34.0,
-                86.0,
-            );
-            let att_h = if !state.ask_attachments.is_empty() {
-                34.0
+            let inp_r = Rect::new(input_x, top_cy - inp_h * 0.5, input_w, inp_h);
+            let mut ask_box_style = TextInputStyle::borderless();
+            ask_box_style.pad_left = 0.0;
+            ask_box_style.pad_right = 4.0;
+
+            let placeholder_txt = if *loading && state.ask_input.text.is_empty() && !query.is_empty() {
+                query.as_str()
             } else {
-                0.0
+                "Ask SelaBar anything"
             };
-            let inp_r = Rect::new(lx, notch_rect.bottom() - 14.0 - inp_h, lw, inp_h);
-            let comp_bar_y = inp_r.y - att_h;
-            let mut fire_query: Option<String> = None;
-
-            if let Some(req) = inline_approval.clone() {
-                let card = Rect::new(lx, ly, lw, (comp_bar_y - 10.0 - ly).max(96.0));
-                d2d.fill_rounded_rect(card, 12.0, Color::rgb(20, 20, 24));
-                d2d.stroke_rounded_rect(card, 12.0, 1.0, Color::white(0.11));
-
-                let hdr_icon = if req.tool == "calendar_add" {
-                    IconId::Calendar
-                } else {
-                    IconId::Terminal
-                };
-                d2d.draw_icon(
-                    hdr_icon,
-                    Rect::new(card.x + 11.0, card.y + 10.0, 14.0, 14.0),
-                    Color::rgb(251, 191, 36),
-                    2.0,
-                    1.0,
-                );
-                let title_txt = if req.title.is_empty() {
-                    "Perlu izin Anda"
-                } else {
-                    req.title.as_str()
-                };
-                d2d.draw_text(
-                    title_txt,
-                    Rect::new(card.x + 30.0, card.y + 8.0, card.w - 42.0, 18.0),
-                    &TextStyle::default()
-                        .size(12.0)
-                        .semibold()
-                        .color(Color::white(0.95))
-                        .vcenter()
-                        .ellipsis(),
-                );
-
-                let cmd_box = Rect::new(card.x + 10.0, card.y + 30.0, card.w - 20.0, (card.h - 68.0).max(26.0));
-                d2d.fill_rounded_rect(cmd_box, 8.0, Color::rgb(10, 10, 12));
-                d2d.stroke_rounded_rect(cmd_box, 8.0, 1.0, Color::white(0.08));
-                let shown_det = if req.tool == "calendar_add" {
-                    req.detail.clone()
-                } else {
-                    format!("$ {}", req.detail)
-                };
-                d2d.draw_text(
-                    &shown_det,
-                    cmd_box.inset(8.0, 4.0),
-                    &TextStyle::default()
-                        .size(11.0)
-                        .mono()
-                        .color(Color::white(0.86))
-                        .vcenter()
-                        .ellipsis(),
-                );
-
-                let btn_y = card.bottom() - 30.0;
-                let allow_lbl = if req.tool == "calendar_add" {
-                    "Simpan  ↵"
-                } else {
-                    "Run  ↵"
-                };
-                if draw_pill_btn(
-                    d2d,
-                    hits,
-                    "appr_ask_deny",
-                    Rect::new(card.right() - 178.0, btn_y, 82.0, 23.0),
-                    "Deny  esc",
-                    false,
-                    None,
-                    input,
-                ) {
-                    if !svc.approval.respond(&req.id, "deny") {
-                        svc.pipe.respond(&req.id, "deny");
-                    }
-                    *inline_approval = None;
-                }
-                let allow_clicked = draw_pill_btn(
-                    d2d,
-                    hits,
-                    "appr_ask_allow",
-                    Rect::new(card.right() - 88.0, btn_y, 78.0, 23.0),
-                    allow_lbl,
-                    true,
-                    Some(Color::rgb(52, 211, 153)),
-                    input,
-                );
-                let enter_hit = input
-                    .keys
-                    .iter()
-                    .any(|k| k.vk == crate::ui::widgets::VK_RETURN && !k.ctrl && !k.alt);
-                if allow_clicked || (enter_hit && state.ask_input.text.is_empty()) {
-                    if !svc.approval.respond(&req.id, "allow") {
-                        svc.pipe.respond(&req.id, "allow");
-                    }
-                    *inline_approval = None;
-                }
-            } else if !*loading && answer.is_empty() && query.is_empty() {
-                d2d.draw_text(
-                    "How can I help?",
-                    Rect::new(lx, ly, lw, 22.0),
-                    &TextStyle::default()
-                        .size(13.5)
-                        .semibold()
-                        .color(Color::white(0.95))
-                        .vcenter(),
-                );
-
-                let chip_txt_st = TextStyle::default().size(10.5).medium();
-                let mut cx = lx;
-                let mut cy = ly + 28.0;
-                for (idx, chip) in ASK_CHIPS.iter().enumerate() {
-                    let (tw, _) = d2d.measure_text(chip, 300.0, &chip_txt_st);
-                    let cw = tw + 18.0;
-                    if cx > lx && cx + cw > lx + lw {
-                        cx = lx;
-                        cy += 28.0;
-                    }
-                    let cr = Rect::new(cx, cy, cw, 24.0);
-                    let ch = hits.register(
-                        format!("ask_chip_{}", idx),
-                        cr,
-                        CursorKind::Pointer,
-                        None,
-                        input,
-                    );
-                    d2d.fill_rounded_rect(
-                        cr,
-                        12.0,
-                        Color::white(if ch.hovered { 0.12 } else { 0.06 }),
-                    );
-                    d2d.stroke_rounded_rect(
-                        cr,
-                        12.0,
-                        1.0,
-                        Color::white(if ch.hovered { 0.20 } else { 0.10 }),
-                    );
-                    d2d.draw_text(
-                        chip,
-                        cr,
-                        &chip_txt_st
-                            .clone()
-                            .color(Color::white(if ch.hovered { 0.94 } else { 0.78 }))
-                            .center()
-                            .vcenter(),
-                    );
-                    if ch.clicked {
-                        fire_query = Some((*chip).to_string());
-                    }
-                    cx += cw + 6.0;
-                }
-            } else {
-                let mut cur_y = ly;
-                if !query.is_empty() {
-                    d2d.draw_text(
-                        &format!("“{}”", query),
-                        Rect::new(lx, cur_y, lw, 16.0),
-                        &TextStyle::default()
-                            .size(11.0)
-                            .color(Color::white(0.45))
-                            .vcenter()
-                            .ellipsis(),
-                    );
-                    cur_y += 20.0;
-                }
-                if !harness_cmd.is_empty() {
-                    let pill = Rect::new(lx, cur_y, lw, 24.0);
-                    d2d.fill_rounded_rect(pill, 8.0, Color::rgb(20, 20, 24));
-                    d2d.stroke_rounded_rect(pill, 8.0, 1.0, Color::white(0.09));
-                    let status_w = if *harness_running { 26.0 } else { 64.0 };
-                    d2d.draw_text(
-                        &format!("$ {}", harness_cmd),
-                        Rect::new(pill.x + 9.0, pill.y, pill.w - status_w - 14.0, pill.h),
-                        &TextStyle::default()
-                            .size(10.5)
-                            .mono()
-                            .color(Color::white(0.84))
-                            .vcenter()
-                            .ellipsis(),
-                    );
-                    if *harness_running {
-                        d2d.draw_spinning_box(
-                            pill.right() - 15.0,
-                            pill.center_y(),
-                            8.5,
-                            input.now_ms,
-                            Color::rgb(251, 191, 36),
-                        );
-                    } else {
-                        let (st_txt, st_col) = if *harness_ok == Some(false) {
-                            ("× Failed", Color::rgb(248, 113, 113))
-                        } else {
-                            ("✓ Done", Color::rgb(52, 211, 153))
-                        };
-                        d2d.draw_text(
-                            st_txt,
-                            Rect::new(pill.right() - status_w - 6.0, pill.y, status_w, pill.h),
-                            &TextStyle::default()
-                                .size(10.5)
-                                .semibold()
-                                .color(st_col)
-                                .right()
-                                .vcenter(),
-                        );
-                    }
-                    cur_y += 28.0;
-                }
-
-                let prop_h = if proposal.is_some() { 28.0 } else { 0.0 };
-                let ans_h = (comp_bar_y - 8.0 - cur_y - prop_h).max(24.0);
-                let ans_r = Rect::new(lx, cur_y, lw, ans_h);
-
-                if *loading {
-                    if !(*harness_running && !harness_cmd.is_empty()) {
-                        d2d.draw_spinning_box(
-                            ans_r.x + 8.0,
-                            ans_r.y + 10.0,
-                            9.0,
-                            input.now_ms,
-                            Color::rgb(251, 191, 36),
-                        );
-                        d2d.draw_text(
-                            "Thinking",
-                            Rect::new(ans_r.x + 20.0, ans_r.y, (ans_r.w - 20.0).max(40.0), 20.0),
-                            &TextStyle::default()
-                                .size(11.5)
-                                .color(Color::white(0.62))
-                                .vcenter(),
-                        );
-                    }
-                } else {
-                    let st = TextStyle::default()
-                        .size(12.0)
-                        .color(if *ok {
-                            Color::white(0.90)
-                        } else {
-                            Color::rgb(255, 110, 90)
-                        })
-                        .line_height(17.0);
-                    let (_, ch) = d2d.measure_text(answer, ans_r.w - 6.0, &st);
-                    state.ask_scroll.update_bounds(ans_r.h, ch + 4.0, input);
-                    state.ask_scroll.handle_wheel(ans_r, false, input);
-                    d2d.push_clip_rect(ans_r);
-                    d2d.draw_text(
-                        answer,
-                        Rect::new(
-                            ans_r.x,
-                            ans_r.y - state.ask_scroll.offset,
-                            ans_r.w - 6.0,
-                            ch + 4.0,
-                        ),
-                        &st,
-                    );
-                    d2d.pop_clip_rect();
-                    state.ask_scroll.draw_v_bar(d2d, ans_r, input);
-                }
-
-                if let Some(p) = proposal.as_ref() {
-                    let py = comp_bar_y - 6.0 - 22.0;
-                    d2d.draw_text(
-                        &format!("{} ({})", p.title, p.at_iso.replace('T', " ")),
-                        Rect::new(lx, py, lw - 166.0, 22.0),
-                        &TextStyle::default()
-                            .size(10.5)
-                            .color(Color::rgb(147, 197, 253))
-                            .vcenter()
-                            .ellipsis(),
-                    );
-                    if draw_pill_btn(
-                        d2d,
-                        hits,
-                        "ask_add_cal",
-                        Rect::new(lx + lw - 158.0, py, 158.0, 22.0),
-                        if *proposal_saved {
-                            "✓ Tersimpan di Calendar"
-                        } else {
-                            "+ Tambah ke Calendar"
-                        },
-                        *proposal_saved,
-                        Some(Color::rgb(56, 189, 248)),
-                        input,
-                    ) && !*proposal_saved
-                    {
-                        ask::accept_proposal_to_calendar(&svc.store, &svc.ui, p);
-                        *proposal_saved = true;
-                    }
-                }
-            }
-
-            if !state.ask_attachments.is_empty() {
-                let chip_strip = Rect::new(lx, inp_r.y - 30.0, lw, 22.0);
-                draw_attachment_chips(
-                    d2d,
-                    hits,
-                    "ask_att",
-                    chip_strip,
-                    &mut state.ask_attachments,
-                    input,
-                );
-            }
-
-            let mut ask_box_style = TextInputStyle::capsule(inp_h);
-            if inp_h > 40.0 {
-                ask_box_style.radius = 14.0;
-            }
-            ask_box_style.pad_right = 66.0;
             let ia = state.ask_input.draw_styled(
                 d2d,
                 hits,
                 "popup_ask_inp",
                 inp_r,
-                "Ask anything...",
+                placeholder_txt,
                 false,
-                Some(ask_txt_st),
+                Some(ask_txt_st.clone()),
                 &ask_box_style,
                 input,
             );
             if !ia.pasted_attachments.is_empty() {
                 append_unique_attachments(&mut state.ask_attachments, ia.pasted_attachments, 6);
             }
+
+            let mut fire_query: Option<String> = None;
+            let mut accept_math = false;
+            let mut launch_spotlight = false;
+            let tab_hit = input.keys.iter().any(|k| k.vk == 0x09 && !k.ctrl && !k.alt);
+            let ctrl_enter = input
+                .keys
+                .iter()
+                .any(|k| k.vk == crate::ui::widgets::VK_RETURN && k.ctrl);
+
+            // Render live inline math result right after '=' (e.g. `21 x 70 = 1.470`)
+            if let Some(ref m) = live_math {
+                if !state.ask_input.text.contains('\n') {
+                    let trimmed_end = state.ask_input.text.trim_end();
+                    let (typed_w, _) = d2d.measure_text(trimmed_end, inp_r.w, &ask_txt_st);
+                    let ghost_x = (inp_r.x + typed_w + 7.0).min(inp_r.right() - 10.0);
+                    let ghost_max_w =
+                        (notch_rect.right() - right_action_w - right_pill_w - ghost_x + 4.0)
+                            .max(0.0);
+                    if ghost_max_w >= 26.0 {
+                        let math_st = TextStyle::default()
+                            .size(14.5)
+                            .semibold()
+                            .color(Color::rgb(56, 189, 248))
+                            .vcenter()
+                            .nowrap()
+                            .ellipsis();
+                        let (mw, _) = d2d.measure_text(&m.display, ghost_max_w, &math_st);
+                        let res_r =
+                            Rect::new(ghost_x, inp_r.y, mw.min(ghost_max_w) + 6.0, inp_r.h);
+                        let rh = hits.register(
+                            "ask_math_inline",
+                            res_r,
+                            CursorKind::Pointer,
+                            Some(format!("Hasil: {} — klik atau Enter untuk salin", m.display)),
+                            input,
+                        );
+                        d2d.draw_text(&m.display, res_r, &math_st);
+                        if rh.clicked {
+                            accept_math = true;
+                        }
+                    }
+                }
+
+                // Right subtle copy pill `↵ Salin`
+                let pill_r = Rect::new(
+                    notch_rect.right() - right_action_w - 64.0,
+                    anchor_cy - 11.5,
+                    60.0,
+                    23.0,
+                );
+                let ph = hits.register(
+                    "ask_math_copy",
+                    pill_r,
+                    CursorKind::Pointer,
+                    Some(format!("Salin {} ke clipboard", m.raw)),
+                    input,
+                );
+                d2d.fill_rounded_rect(
+                    pill_r,
+                    11.5,
+                    Color::rgba(56, 189, 248, if ph.hovered { 0.28 } else { 0.16 }),
+                );
+                d2d.stroke_rounded_rect(
+                    pill_r,
+                    11.5,
+                    1.0,
+                    Color::rgba(56, 189, 248, if ph.hovered { 0.65 } else { 0.36 }),
+                );
+                d2d.draw_text(
+                    "↵ Salin",
+                    pill_r,
+                    &TextStyle::default()
+                        .size(10.5)
+                        .semibold()
+                        .color(Color::rgb(186, 230, 253))
+                        .center()
+                        .vcenter(),
+                );
+                if ph.clicked || tab_hit {
+                    accept_math = true;
+                }
+            } else if copied_badge_active {
+                let pill_r = Rect::new(
+                    notch_rect.right() - right_action_w - 64.0,
+                    anchor_cy - 11.5,
+                    60.0,
+                    23.0,
+                );
+                d2d.fill_rounded_rect(pill_r, 11.5, Color::rgba(52, 211, 153, 0.18));
+                d2d.draw_text(
+                    "✓ Salin",
+                    pill_r,
+                    &TextStyle::default()
+                        .size(10.5)
+                        .semibold()
+                        .color(Color::rgb(52, 211, 153))
+                        .center()
+                        .vcenter(),
+                );
+            } else if let (Some(ref sp), Some((ref lbl, pw))) =
+                (&live_spotlight, &spotlight_pill_info)
+            {
+                // macOS Spotlight instant app badge (Enter to open locally without AI; Ctrl+Enter to ask AI)
+                let pill_r = Rect::new(
+                    notch_rect.right() - right_action_w - *pw - 4.0,
+                    anchor_cy - 11.5,
+                    *pw,
+                    23.0,
+                );
+                let sh_sp = hits.register(
+                    "ask_spotlight_open",
+                    pill_r,
+                    CursorKind::Pointer,
+                    Some(format!(
+                        "Buka {} langsung tanpa AI (Enter) · Ctrl+Enter tanya AI",
+                        sp.label
+                    )),
+                    input,
+                );
+                d2d.fill_rounded_rect(
+                    pill_r,
+                    11.5,
+                    Color::rgba(52, 211, 153, if sh_sp.hovered { 0.28 } else { 0.16 }),
+                );
+                d2d.stroke_rounded_rect(
+                    pill_r,
+                    11.5,
+                    1.0,
+                    Color::rgba(52, 211, 153, if sh_sp.hovered { 0.65 } else { 0.36 }),
+                );
+                d2d.draw_text(
+                    lbl,
+                    pill_r,
+                    &TextStyle::default()
+                        .size(10.5)
+                        .semibold()
+                        .color(Color::rgb(167, 243, 208))
+                        .center()
+                        .vcenter()
+                        .nowrap()
+                        .ellipsis(),
+                );
+                if sh_sp.clicked {
+                    launch_spotlight = true;
+                }
+            }
+
             if ia.escaped || esc_pressed {
                 if let Some(req) = inline_approval.take() {
                     if !svc.approval.respond(&req.id, "deny") {
@@ -888,72 +792,76 @@ pub fn draw_popup(
                 }
                 return act;
             }
+
             let can_submit =
                 !state.ask_input.text.trim().is_empty() || !state.ask_attachments.is_empty();
-            if ia.submitted && can_submit && inline_approval.is_none() {
-                fire_query = Some(state.ask_input.text.trim().to_string());
+            if ia.submitted && inline_approval.is_none() {
+                if live_math.is_some() {
+                    accept_math = true;
+                } else if live_spotlight.is_some() && !ctrl_enter {
+                    launch_spotlight = true;
+                } else if can_submit {
+                    fire_query = Some(state.ask_input.text.trim().to_string());
+                }
             }
 
-            // Mic voice button inside composer right edge
-            let mic_r = Rect::new(inp_r.right() - 56.0, inp_r.bottom() - 29.0, 24.0, 24.0);
-            let mh = hits.register(
-                "ask_mic_btn",
-                mic_r,
-                CursorKind::Pointer,
-                Some(format!("Live Voice AI ({})", settings.hotkey_voice)),
-                input,
-            );
-            d2d.fill_circle(
-                mic_r.center_x(),
-                mic_r.center_y(),
-                12.0,
-                Color::white(if mh.hovered { 0.16 } else { 0.08 }),
-            );
-            d2d.draw_icon(
-                IconId::Mic,
-                Rect::new(mic_r.center_x() - 6.0, mic_r.center_y() - 6.0, 12.0, 12.0),
-                Color::white(if mh.hovered { 0.95 } else { 0.72 }),
-                2.0,
-                1.0,
-            );
-            if mh.clicked {
-                svc.ask_ctrl.cancel_active(&svc.approval, &svc.pipe);
-                executor::start_voice_session(svc.clone(), PttMode::Command, true);
-                return act;
+            if accept_math {
+                if let Some(m) = live_math {
+                    clipboard::copy_text(&m.raw);
+                    let completed = format!("{} = {}", m.expr, m.display);
+                    state.ask_input.set_text(completed);
+                    state.ask_input.focused = true;
+                    hits.focused_input = Some("input:popup_ask_inp".to_string());
+                    state.math_copied_until_ms = input.now_ms + 1600;
+                    fire_query = None;
+                }
             }
 
-            // Embedded circular white send / stop button inside right edge of capsule
-            let send_r = Rect::new(inp_r.right() - 29.0, inp_r.bottom() - 29.0, 24.0, 24.0);
+            // Right single clean action icon (NO Translate button!):
+            // Idle/Ready -> Search icon; Loading -> SelaBar's signature 4-dot spinner loader (hover to stop)
+            let act_r = Rect::new(notch_rect.right() - 40.0, anchor_cy - 14.0, 28.0, 28.0);
             let sh = hits.register(
                 "ask_send_btn",
-                send_r,
+                act_r,
                 CursorKind::Pointer,
-                Some((if *loading { "Hentikan" } else { "Kirim" }).to_string()),
+                Some(
+                    (if *loading {
+                        "Hentikan"
+                    } else if live_spotlight.is_some() {
+                        "Buka aplikasi (Enter)"
+                    } else {
+                        "Tanya SelaBar (Enter)"
+                    })
+                    .to_string(),
+                ),
                 input,
             );
-            let has_text = can_submit;
-            let circle_col = if *loading || has_text {
-                Color::white(if sh.hovered { 1.0 } else { 0.92 })
-            } else {
-                Color::white(if sh.hovered { 0.24 } else { 0.16 })
-            };
-            d2d.fill_circle(send_r.center_x(), send_r.center_y(), 12.0, circle_col);
             if *loading {
-                d2d.fill_rounded_rect(
-                    Rect::new(send_r.center_x() - 4.0, send_r.center_y() - 4.0, 8.0, 8.0),
-                    1.5,
-                    Color::rgb(11, 11, 13),
-                );
+                if sh.hovered {
+                    d2d.fill_circle(act_r.center_x(), act_r.center_y(), 13.0, Color::white(0.14));
+                    d2d.fill_rounded_rect(
+                        Rect::new(act_r.center_x() - 4.0, act_r.center_y() - 4.0, 8.0, 8.0),
+                        1.5,
+                        Color::white(0.92),
+                    );
+                } else {
+                    d2d.draw_spinning_box(
+                        act_r.center_x(),
+                        act_r.center_y(),
+                        15.0,
+                        input.now_ms,
+                        Color::rgb(56, 189, 248),
+                    );
+                }
             } else {
+                if sh.hovered {
+                    d2d.fill_circle(act_r.center_x(), act_r.center_y(), 13.5, Color::white(0.10));
+                }
                 d2d.draw_icon(
-                    IconId::ArrowUp,
-                    Rect::new(send_r.center_x() - 6.5, send_r.center_y() - 6.5, 13.0, 13.0),
-                    if has_text {
-                        Color::rgb(11, 11, 13)
-                    } else {
-                        Color::white(0.82)
-                    },
-                    2.2,
+                    IconId::Search,
+                    Rect::new(act_r.center_x() - 8.5, act_r.center_y() - 8.5, 17.0, 17.0),
+                    Color::white(if can_submit || sh.hovered { 0.96 } else { 0.62 }),
+                    2.0,
                     1.0,
                 );
             }
@@ -970,11 +878,317 @@ pub fn draw_popup(
                     }
                     *inline_approval = None;
                     if answer.trim().is_empty() {
-                        *answer = "Dihentikan.".to_string();
+                        *answer = "Dihentikan di tengah jalan. Konteks langkah tersimpan — ketik 'lanjutin' atau klik Lanjut.".to_string();
                     }
                     fire_query = None;
-                } else if has_text {
-                    fire_query = Some(state.ask_input.text.trim().to_string());
+                } else if can_submit {
+                    if let Some(m) = ask::eval_inline_math(&state.ask_input.text) {
+                        clipboard::copy_text(&m.raw);
+                        state.ask_input.set_text(format!("{} = {}", m.expr, m.display));
+                        state.ask_input.focused = true;
+                        hits.focused_input = Some("input:popup_ask_inp".to_string());
+                        state.math_copied_until_ms = input.now_ms + 1600;
+                    } else if live_spotlight.is_some() {
+                        launch_spotlight = true;
+                    } else {
+                        fire_query = Some(state.ask_input.text.trim().to_string());
+                    }
+                }
+            }
+
+            if launch_spotlight {
+                if let Some(sp) = live_spotlight {
+                    let key = sp.key;
+                    let app_id = sp.app_id;
+                    let label = sp.label;
+                    svc.rt.spawn_blocking(move || {
+                        let _ = system::launch_spotlight_target(&key, app_id.as_deref(), &label);
+                    });
+                    state.ask_input.clear();
+                    state.ask_attachments.clear();
+                    hits.focused_input = None;
+                    act.dismiss = true;
+                    return act;
+                }
+            }
+
+            // Expandable body below the sleek Ask pill row (attachments, tool pill, answer, proposal, or approval)
+            let has_lower = !state.ask_attachments.is_empty()
+                || inline_approval.is_some()
+                || !harness_cmd.is_empty()
+                || !answer.is_empty();
+            if has_lower && notch_rect.h > top_bar_h + 12.0 {
+                let body_x = notch_rect.x + 18.0;
+                let body_w = (notch_rect.w - 36.0).max(160.0);
+                let mut cur_y = notch_rect.y + top_bar_h;
+                d2d.draw_line(
+                    body_x,
+                    cur_y,
+                    body_x + body_w,
+                    cur_y,
+                    1.0,
+                    Color::white(0.08),
+                );
+                cur_y += 8.0;
+
+                if !state.ask_attachments.is_empty() {
+                    let chip_strip = Rect::new(body_x, cur_y, body_w, 22.0);
+                    draw_attachment_chips(
+                        d2d,
+                        hits,
+                        "ask_att",
+                        chip_strip,
+                        &mut state.ask_attachments,
+                        input,
+                    );
+                    cur_y += 28.0;
+                }
+
+                if let Some(req) = inline_approval.clone() {
+                    let card = Rect::new(
+                        body_x,
+                        cur_y,
+                        body_w,
+                        (notch_rect.bottom() - 12.0 - cur_y).max(96.0),
+                    );
+                    d2d.fill_rounded_rect(card, 12.0, Color::rgb(20, 20, 24));
+                    d2d.stroke_rounded_rect(card, 12.0, 1.0, Color::white(0.11));
+
+                    let hdr_icon = if req.tool == "calendar_add" {
+                        IconId::Calendar
+                    } else {
+                        IconId::Terminal
+                    };
+                    d2d.draw_icon(
+                        hdr_icon,
+                        Rect::new(card.x + 11.0, card.y + 10.0, 14.0, 14.0),
+                        Color::rgb(251, 191, 36),
+                        2.0,
+                        1.0,
+                    );
+                    let title_txt = if req.title.is_empty() {
+                        "Perlu izin Anda"
+                    } else {
+                        req.title.as_str()
+                    };
+                    d2d.draw_text(
+                        title_txt,
+                        Rect::new(card.x + 30.0, card.y + 8.0, card.w - 42.0, 18.0),
+                        &TextStyle::default()
+                            .size(12.0)
+                            .semibold()
+                            .color(Color::white(0.95))
+                            .vcenter()
+                            .ellipsis(),
+                    );
+
+                    let cmd_box = Rect::new(
+                        card.x + 10.0,
+                        card.y + 30.0,
+                        card.w - 20.0,
+                        (card.h - 68.0).max(26.0),
+                    );
+                    d2d.fill_rounded_rect(cmd_box, 8.0, Color::rgb(10, 10, 12));
+                    d2d.stroke_rounded_rect(cmd_box, 8.0, 1.0, Color::white(0.08));
+                    let shown_det = if req.tool == "calendar_add" {
+                        req.detail.clone()
+                    } else {
+                        format!("$ {}", req.detail)
+                    };
+                    d2d.draw_text(
+                        &shown_det,
+                        cmd_box.inset(8.0, 4.0),
+                        &TextStyle::default()
+                            .size(11.0)
+                            .mono()
+                            .color(Color::white(0.86))
+                            .vcenter()
+                            .ellipsis(),
+                    );
+
+                    let btn_y = card.bottom() - 30.0;
+                    let allow_lbl = if req.tool == "calendar_add" {
+                        "Simpan  ↵"
+                    } else {
+                        "Run  ↵"
+                    };
+                    if draw_pill_btn(
+                        d2d,
+                        hits,
+                        "appr_ask_deny",
+                        Rect::new(card.right() - 178.0, btn_y, 82.0, 23.0),
+                        "Deny  esc",
+                        false,
+                        None,
+                        input,
+                    ) {
+                        if !svc.approval.respond(&req.id, "deny") {
+                            svc.pipe.respond(&req.id, "deny");
+                        }
+                        *inline_approval = None;
+                    }
+                    let allow_clicked = draw_pill_btn(
+                        d2d,
+                        hits,
+                        "appr_ask_allow",
+                        Rect::new(card.right() - 88.0, btn_y, 78.0, 23.0),
+                        allow_lbl,
+                        true,
+                        Some(Color::rgb(52, 211, 153)),
+                        input,
+                    );
+                    let enter_hit = input
+                        .keys
+                        .iter()
+                        .any(|k| k.vk == crate::ui::widgets::VK_RETURN && !k.ctrl && !k.alt);
+                    if allow_clicked || (enter_hit && state.ask_input.text.is_empty()) {
+                        if !svc.approval.respond(&req.id, "allow") {
+                            svc.pipe.respond(&req.id, "allow");
+                        }
+                        *inline_approval = None;
+                    }
+                } else {
+                    if !harness_cmd.is_empty() {
+                        let pill = Rect::new(body_x, cur_y, body_w, 24.0);
+                        d2d.fill_rounded_rect(pill, 8.0, Color::rgb(20, 20, 24));
+                        d2d.stroke_rounded_rect(pill, 8.0, 1.0, Color::white(0.09));
+                        let status_w = if *harness_running { 26.0 } else { 64.0 };
+                        d2d.draw_text(
+                            &format!("$ {}", harness_cmd),
+                            Rect::new(pill.x + 9.0, pill.y, pill.w - status_w - 14.0, pill.h),
+                            &TextStyle::default()
+                                .size(10.5)
+                                .mono()
+                                .color(Color::white(0.84))
+                                .vcenter()
+                                .ellipsis(),
+                        );
+                        if *harness_running {
+                            d2d.draw_spinning_box(
+                                pill.right() - 15.0,
+                                pill.center_y(),
+                                9.0,
+                                input.now_ms,
+                                Color::rgb(251, 191, 36),
+                            );
+                        } else {
+                            let (st_txt, st_col) = if *harness_ok == Some(false) {
+                                ("× Failed", Color::rgb(248, 113, 113))
+                            } else {
+                                ("✓ Done", Color::rgb(52, 211, 153))
+                            };
+                            d2d.draw_text(
+                                st_txt,
+                                Rect::new(pill.right() - status_w - 6.0, pill.y, status_w, pill.h),
+                                &TextStyle::default()
+                                    .size(10.5)
+                                    .semibold()
+                                    .color(st_col)
+                                    .right()
+                                    .vcenter(),
+                            );
+                        }
+                        cur_y += 30.0;
+                    }
+
+                    let show_continue = !*loading
+                        && inline_approval.is_none()
+                        && active_interrupted.is_some()
+                        && (!answer.is_empty() || !harness_cmd.is_empty());
+                    let cont_h = if show_continue { 30.0 } else { 0.0 };
+
+                    if !answer.is_empty() {
+                        let prop_h = if proposal.is_some() { 30.0 } else { 0.0 };
+                        let ans_h = (notch_rect.bottom() - 12.0 - cur_y - prop_h - cont_h).max(22.0);
+                        let ans_r = Rect::new(body_x, cur_y, body_w, ans_h);
+                        let st = TextStyle::default()
+                            .size(12.2)
+                            .color(if *ok {
+                                Color::white(0.92)
+                            } else {
+                                Color::rgb(255, 110, 90)
+                            })
+                            .line_height(17.5);
+                        let (_, ch) = d2d.measure_text(answer, ans_r.w - 6.0, &st);
+                        state.ask_scroll.update_bounds(ans_r.h, ch + 4.0, input);
+                        state.ask_scroll.handle_wheel(ans_r, false, input);
+                        d2d.push_clip_rect(ans_r);
+                        d2d.draw_text(
+                            answer,
+                            Rect::new(
+                                ans_r.x,
+                                ans_r.y - state.ask_scroll.offset,
+                                ans_r.w - 6.0,
+                                ch + 4.0,
+                            ),
+                            &st,
+                        );
+                        d2d.pop_clip_rect();
+                        state.ask_scroll.draw_v_bar(d2d, ans_r, input);
+                    }
+
+                    if let Some(p) = proposal.as_ref() {
+                        let py = notch_rect.bottom() - 12.0 - 22.0 - cont_h;
+                        d2d.draw_text(
+                            &format!("{} ({})", p.title, p.at_iso.replace('T', " ")),
+                            Rect::new(body_x, py, body_w - 166.0, 22.0),
+                            &TextStyle::default()
+                                .size(10.5)
+                                .color(Color::rgb(147, 197, 253))
+                                .vcenter()
+                                .ellipsis(),
+                        );
+                        if draw_pill_btn(
+                            d2d,
+                            hits,
+                            "ask_add_cal",
+                            Rect::new(body_x + body_w - 158.0, py, 158.0, 22.0),
+                            if *proposal_saved {
+                                "✓ Tersimpan di Calendar"
+                            } else {
+                                "+ Tambah ke Calendar"
+                            },
+                            *proposal_saved,
+                            Some(Color::rgb(56, 189, 248)),
+                            input,
+                        ) && !*proposal_saved
+                        {
+                            ask::accept_proposal_to_calendar(&svc.store, &svc.ui, p);
+                            *proposal_saved = true;
+                        }
+                    }
+
+                    if show_continue {
+                        if let Some(cp) = active_interrupted {
+                            let cy = notch_rect.bottom() - 12.0 - 24.0;
+                            let hint = if cp.steps.is_empty() {
+                                "Konteks langkah sebelumnya tersimpan".to_string()
+                            } else {
+                                format!("{} langkah tersimpan — siap dilanjutkan", cp.steps.len())
+                            };
+                            d2d.draw_text(
+                                &hint,
+                                Rect::new(body_x, cy, (body_w - 110.0).max(60.0), 24.0),
+                                &TextStyle::default()
+                                    .size(10.5)
+                                    .color(Color::white(0.56))
+                                    .vcenter()
+                                    .ellipsis(),
+                            );
+                            if draw_pill_btn(
+                                d2d,
+                                hits,
+                                "ask_continue_btn",
+                                Rect::new(body_x + body_w - 100.0, cy, 100.0, 24.0),
+                                "↻ Lanjut",
+                                true,
+                                Some(Color::rgb(56, 189, 248)),
+                                input,
+                            ) {
+                                fire_query = Some("lanjutin".to_string());
+                            }
+                        }
+                    }
                 }
             }
 

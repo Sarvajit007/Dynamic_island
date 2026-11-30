@@ -48,10 +48,10 @@ pub fn target_music_size(
         0
     };
     let start = center.saturating_sub(1);
-    let end = (center + 2).min(len - 1);
+    let end = (center + 3).min(len - 1);
 
-    let active_st = TextStyle::default().size(15.5).bold();
-    let other_st = TextStyle::default().size(13.5).medium();
+    let active_st = TextStyle::default().size(15.5).bold().nowrap();
+    let other_st = TextStyle::default().size(13.5).medium().nowrap();
 
     let mut max_line_w = 0.0f32;
     for (idx, line) in lyrics.lines.iter().enumerate().take(end + 1).skip(start) {
@@ -59,20 +59,123 @@ pub fn target_music_size(
         if txt.is_empty() {
             continue;
         }
-        let st = if lyrics.cur_idx >= 0 && idx == lyrics.cur_idx as usize {
+        // Pre-measure both current AND upcoming lyric at active bold size so the shell
+        // expands smoothly ahead of transitions without clipping active bold glyphs.
+        let is_active_or_next =
+            lyrics.cur_idx >= 0 && (idx == center || idx == (center + 1).min(len - 1));
+        let st = if is_active_or_next {
             &active_st
         } else {
             &other_st
         };
-        let (tw, _) = d2d.measure_text(txt, 1400.0, st);
+        let (tw, _) = d2d.measure_text(txt, 2000.0, st);
         if tw > max_line_w {
             max_line_w = tw;
         }
     }
 
-    // 16px left + 222px player col + 24px gap + 24px right padding/scrollbar = 286px fixed
-    let target_w = (286.0 + max_line_w).clamp(600.0, 860.0);
+    // 16px left + 222px player col + 24px gap + 24px right/scrollbar + 32px bold overhang buffer = 318px
+    let target_w = (318.0 + max_line_w).clamp(600.0, 980.0);
     (target_w, 196.0)
+}
+
+fn draw_marquee_text(
+    d2d: &mut D2dEngine,
+    text: &str,
+    rect: Rect,
+    style: &TextStyle,
+    now_ms: u64,
+) {
+    let mut single = style.clone();
+    single.nowrap = true;
+    single.ellipsis = false;
+    let (tw, _) = d2d.measure_text(text, 2400.0, &single);
+    if tw <= rect.w + 1.0 {
+        d2d.draw_text(text, rect, &single);
+        return;
+    }
+    // Smooth ping-pong marquee so long track titles & artists never clip into "..."
+    let overflow = (tw - rect.w + 6.0).max(0.0);
+    let t_pause_start = 1.8_f32;
+    let t_fwd = (overflow / 26.0).max(0.6);
+    let t_pause_end = 1.4_f32;
+    let t_rev = (overflow / 52.0).max(0.4);
+    let cycle = t_pause_start + t_fwd + t_pause_end + t_rev;
+    let phase = ((now_ms as f64 / 1000.0) % (cycle as f64)) as f32;
+    let ease = |p: f32| -> f32 {
+        let p = p.clamp(0.0, 1.0);
+        if p < 0.5 {
+            4.0 * p * p * p
+        } else {
+            1.0 - (-2.0 * p + 2.0).powi(3) * 0.5
+        }
+    };
+    let prog = if phase < t_pause_start {
+        0.0
+    } else if phase < t_pause_start + t_fwd {
+        ease((phase - t_pause_start) / t_fwd)
+    } else if phase < t_pause_start + t_fwd + t_pause_end {
+        1.0
+    } else {
+        1.0 - ease((phase - (t_pause_start + t_fwd + t_pause_end)) / t_rev)
+    };
+    let offset = overflow * prog;
+    d2d.push_clip_rect(rect);
+    d2d.draw_text(
+        text,
+        Rect::new(rect.x - offset, rect.y, tw + 16.0, rect.h),
+        &single,
+    );
+    d2d.pop_clip_rect();
+}
+
+/// Renders a synced lyric line cleanly with zero `...` ellipsis truncation:
+/// scales gently down for long lines and wraps cleanly into 2 tight lines if needed.
+fn draw_lyric_line(d2d: &mut D2dEngine, txt: &str, lr: Rect, is_cur: bool, col: Color) {
+    let candidates: &[f32] = if is_cur {
+        &[15.5, 14.2, 13.0, 12.0]
+    } else {
+        &[13.5, 12.2, 11.2]
+    };
+    for &sz in candidates {
+        let st = if is_cur {
+            TextStyle::default()
+                .size(sz)
+                .bold()
+                .color(col)
+                .vcenter()
+                .nowrap()
+        } else {
+            TextStyle::default()
+                .size(sz)
+                .medium()
+                .color(col)
+                .vcenter()
+                .nowrap()
+        };
+        let (tw, _) = d2d.measure_text(txt, 2400.0, &st);
+        if tw <= lr.w - 2.0 {
+            d2d.draw_text(txt, lr, &st);
+            return;
+        }
+    }
+    // Extra-long lyric line: wrap cleanly without ellipsis truncation
+    let wrap_st = if is_cur {
+        TextStyle::default()
+            .size(11.8)
+            .semibold()
+            .color(col)
+            .line_height(14.5)
+            .vcenter()
+    } else {
+        TextStyle::default()
+            .size(10.8)
+            .medium()
+            .color(col)
+            .line_height(13.5)
+            .vcenter()
+    };
+    d2d.draw_text(txt, lr, &wrap_st);
 }
 
 fn fmt_mmss(ms: u64) -> String {
@@ -466,29 +569,31 @@ pub fn draw_music(
 
     let meta_x = art_r.right() + 12.0;
     let meta_w = (left.right() - meta_x).max(60.0);
-    d2d.draw_text(
+    draw_marquee_text(
+        d2d,
         &m.title,
         Rect::new(meta_x, art_r.y + 1.0, meta_w, 19.0),
         &TextStyle::default()
             .size(13.5)
             .bold()
             .color(Color::white(0.96))
-            .vcenter()
-            .ellipsis(),
+            .vcenter(),
+        input.now_ms,
     );
     let artist_txt = if m.artist.is_empty() {
         if m.album.is_empty() { "Media" } else { &m.album }
     } else {
         &m.artist
     };
-    d2d.draw_text(
+    draw_marquee_text(
+        d2d,
         artist_txt,
         Rect::new(meta_x, art_r.y + 20.0, meta_w, 16.0),
         &TextStyle::default()
             .size(11.0)
             .color(Color::white(0.56))
-            .vcenter()
-            .ellipsis(),
+            .vcenter(),
+        input.now_ms,
     );
 
     // Subtle 4-bar equalizer below Artist
@@ -780,7 +885,7 @@ pub fn draw_music(
         return;
     }
 
-    let line_h = 34.0;
+    let line_h = 35.0;
     let total_h = lyrics.lines.len() as f32 * line_h + lyr_area.h * 0.55;
     state.lyr_scroll.update_bounds(lyr_area.h, total_h, input);
     if state.lyr_scroll.handle_wheel(lyr_area, false, input) {
@@ -799,7 +904,7 @@ pub fn draw_music(
 
     d2d.push_clip_rect(lyr_area);
     let mut jump_to_ms: Option<u64> = None;
-    let mut y = lyr_area.y + 8.0 - state.lyr_scroll.offset;
+    let mut y = lyr_area.y + 6.0 - state.lyr_scroll.offset;
     for (idx, line) in lyrics.lines.iter().enumerate() {
         let lr = Rect::new(lyr_area.x, y, lyr_area.w - 8.0, line_h);
         if lr.bottom() >= lyr_area.y && lr.y <= lyr_area.bottom() {
@@ -831,22 +936,7 @@ pub fn draw_music(
                 } else {
                     Color::white(0.46)
                 };
-                let st = if is_cur {
-                    TextStyle::default()
-                        .size(15.5)
-                        .bold()
-                        .color(col)
-                        .vcenter()
-                        .ellipsis()
-                } else {
-                    TextStyle::default()
-                        .size(13.5)
-                        .medium()
-                        .color(col)
-                        .vcenter()
-                        .ellipsis()
-                };
-                d2d.draw_text(txt, lr, &st);
+                draw_lyric_line(d2d, txt, lr, is_cur, col);
             }
             if lh.clicked && eff_dur_ms > 0 {
                 jump_to_ms = Some(line.t_ms);

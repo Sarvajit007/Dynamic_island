@@ -1,6 +1,6 @@
 [package]
 name = "selabar"
-version = "0.2.0"
+version = "0.3.0"
 description = "SelaBar — Dynamic Notch & Desktop AI Companion"
 authors = ["SelaBar"]
 edition = "2021"

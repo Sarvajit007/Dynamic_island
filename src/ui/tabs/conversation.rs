@@ -3,15 +3,19 @@ use crate::backend::BackendServices;
 use crate::events::{PttMode, UiEvent};
 use crate::logic::executor;
 use crate::logic::harness::{self, ParsedInput};
-use crate::logic::router::{convo_remember, convo_remember_with_cmd, RouterSurface};
-use crate::state::{ConvoEntry, Settings};
+use crate::logic::router::{
+    active_session_id as resolve_store_active_id, convo_remember_in_session, session_create,
+    session_delete, session_switch, RouterSurface,
+};
+use crate::state::{ChatSession, ConvoEntry, Settings};
 use crate::ui::companion::{CompanionMood, CompanionRenderer, CompanionState};
 use crate::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
 use crate::ui::icons::IconId;
 use crate::ui::widgets::{
-    append_unique_attachments, draw_attachment_chips, CursorKind, HitRegistry, ScrollState,
-    TextInputState, TextInputStyle, UiInput,
+    append_unique_attachments, draw_attachment_chips, draw_pill_btn, CursorKind, HitRegistry,
+    ScrollState, TextInputState, TextInputStyle, UiInput,
 };
+use std::sync::atomic::Ordering;
 
 #[derive(Default)]
 pub struct ConvoTabState {
@@ -22,6 +26,9 @@ pub struct ConvoTabState {
     pub last_thinking: bool,
     pub last_live_cmd: String,
     pub scroll_pending_bottom: bool,
+    pub sessions_open: bool,
+    pub sessions_scroll: ScrollState,
+    pub next_run_id: u64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -32,6 +39,8 @@ pub fn draw_conversation(
     settings: &Settings,
     custom_photo: &str,
     entries: &[ConvoEntry],
+    sessions: &[ChatSession],
+    active_session_id: &str,
     thinking: bool,
     live_cmd: &str,
     live_running: bool,
@@ -70,8 +79,83 @@ pub fn draw_conversation(
         inp_h,
     );
 
+    // Top Session Bar (left-aligned to stay clear of Island top-right privacy LEDs)
+    let active_sess = sessions
+        .iter()
+        .find(|s| s.id == active_session_id)
+        .or_else(|| sessions.first());
+    let active_title = active_sess
+        .map(|s| s.title.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Utama");
+    let hdr_y = notch_rect.y + 40.0;
+    let sess_lbl = format!("{}  ▾", active_title);
+    let sess_st = TextStyle::default().size(10.5).semibold().nowrap();
+    let (sw, _) = d2d.measure_text(&sess_lbl, 190.0, &sess_st);
+    let sess_w = (sw + 20.0).clamp(84.0, 210.0);
+    let sess_btn_r = Rect::new(notch_rect.x + 16.0, hdr_y, sess_w, 22.0);
+    let sbh = hits.register(
+        "convo_sess_btn",
+        sess_btn_r,
+        CursorKind::Pointer,
+        Some("Pilih atau ganti sesi chat".to_string()),
+        input,
+    );
+    d2d.fill_rounded_rect(
+        sess_btn_r,
+        11.0,
+        Color::white(if state.sessions_open || sbh.hovered { 0.14 } else { 0.08 }),
+    );
+    d2d.stroke_rounded_rect(
+        sess_btn_r,
+        11.0,
+        1.0,
+        Color::white(if state.sessions_open { 0.28 } else { 0.12 }),
+    );
+    d2d.draw_text(
+        &sess_lbl,
+        sess_btn_r.inset(10.0, 0.0),
+        &sess_st.clone().color(Color::white(0.90)).vcenter().ellipsis(),
+    );
+    if sbh.clicked {
+        state.sessions_open = !state.sessions_open;
+    }
+
+    let new_btn_r = Rect::new(sess_btn_r.right() + 6.0, hdr_y, 62.0, 22.0);
+    if draw_pill_btn(
+        d2d,
+        hits,
+        "convo_sess_new",
+        new_btn_r,
+        "+ Baru",
+        false,
+        None,
+        input,
+    ) {
+        let _ = session_create(&svc.store, Some(&svc.ui), None);
+        state.sessions_open = false;
+        state.scroll_pending_bottom = true;
+    }
+
+    let mut resume_clicked = false;
+    if !thinking && active_sess.and_then(|s| s.interrupted.as_ref()).is_some() {
+        let res_r = Rect::new(new_btn_r.right() + 6.0, hdr_y, 84.0, 22.0);
+        if draw_pill_btn(
+            d2d,
+            hits,
+            "convo_resume_btn",
+            res_r,
+            "↻ Lanjut",
+            true,
+            Some(Color::rgb(56, 189, 248)),
+            input,
+        ) {
+            resume_clicked = true;
+        }
+    }
+
     // Unboxed message stream sitting directly on #0b0b0d
-    let area_top = notch_rect.y + 42.0;
+    let area_top = notch_rect.y + 66.0;
     let area = Rect::new(
         notch_rect.x + 16.0,
         area_top,
@@ -362,41 +446,135 @@ pub fn draw_conversation(
 
     let can_send = !state.input.text.trim().is_empty() || !state.attachments.is_empty();
     let send_r = Rect::new(inp_r.right() - 27.0, inp_r.bottom() - 27.0, 22.0, 22.0);
+    let stop_mode = thinking && !can_send;
     let sh = hits.register(
-        "convo_send_btn",
+        if stop_mode {
+            "convo_stop_btn"
+        } else {
+            "convo_send_btn"
+        },
         send_r,
         CursorKind::Pointer,
-        Some("Kirim pesan".to_string()),
+        Some(
+            if stop_mode {
+                "Hentikan eksekusi AI"
+            } else {
+                "Kirim pesan"
+            }
+            .to_string(),
+        ),
         input,
     );
-    d2d.fill_circle(
-        send_r.center_x(),
-        send_r.center_y(),
-        11.0,
-        if can_send {
-            Color::white(if sh.hovered { 1.0 } else { 0.92 })
-        } else {
-            Color::white(if sh.hovered { 0.24 } else { 0.14 })
-        },
-    );
-    d2d.draw_icon(
-        IconId::ArrowUp,
-        Rect::new(send_r.center_x() - 6.0, send_r.center_y() - 6.0, 12.0, 12.0),
-        if can_send {
-            Color::rgb(11, 11, 13)
-        } else {
-            Color::white(0.76)
-        },
-        2.1,
-        1.0,
-    );
+    if stop_mode {
+        d2d.fill_circle(
+            send_r.center_x(),
+            send_r.center_y(),
+            11.0,
+            Color::rgba(248, 113, 113, if sh.hovered { 0.30 } else { 0.20 }),
+        );
+        d2d.fill_rounded_rect(
+            Rect::new(send_r.center_x() - 4.0, send_r.center_y() - 4.0, 8.0, 8.0),
+            2.0,
+            Color::rgb(248, 113, 113),
+        );
+        if sh.clicked {
+            svc.convo_ctrl.cancel_active(&svc.approval, &svc.pipe);
+            svc.ui.send(UiEvent::ConvoThinking(false));
+        }
+    } else {
+        d2d.fill_circle(
+            send_r.center_x(),
+            send_r.center_y(),
+            11.0,
+            if can_send {
+                Color::white(if sh.hovered { 1.0 } else { 0.92 })
+            } else {
+                Color::white(if sh.hovered { 0.24 } else { 0.14 })
+            },
+        );
+        d2d.draw_icon(
+            IconId::ArrowUp,
+            Rect::new(send_r.center_x() - 6.0, send_r.center_y() - 6.0, 12.0, 12.0),
+            if can_send {
+                Color::rgb(11, 11, 13)
+            } else {
+                Color::white(0.76)
+            },
+            2.1,
+            1.0,
+        );
+    }
 
-    if (act.submitted || sh.clicked) && can_send {
+    let spawn_chat_run = |state: &mut ConvoTabState,
+                          svc: &BackendServices,
+                          target_sid: String,
+                          prompt: String,
+                          atts: Vec<PastedAttachment>| {
+        state.next_run_id += 1;
+        let rid = state.next_run_id;
+        let cancel = svc.convo_ctrl.start_run(rid, &svc.approval, &svc.pipe);
+        let svc_c = svc.clone();
+        svc.ui.send(UiEvent::ConvoThinking(true));
+        let cancel_c = cancel.clone();
+        let jh = svc.rt.spawn(async move {
+            let res = executor::handle_text_command_for_session(
+                &svc_c,
+                &prompt,
+                &atts,
+                true,
+                RouterSurface::Conversation,
+                Some(target_sid.clone()),
+                Some(cancel_c.clone()),
+            )
+            .await;
+            if !cancel_c.load(Ordering::Relaxed) {
+                if !res.text.trim().is_empty() {
+                    convo_remember_in_session(
+                        &svc_c.store,
+                        Some(&svc_c.ui),
+                        Some(&target_sid),
+                        "assistant",
+                        &res.text,
+                        &res.cmd,
+                        res.cmd_ok,
+                    );
+                }
+                svc_c.ui.send(UiEvent::ConvoThinking(false));
+            }
+            svc_c.convo_ctrl.finish_run(rid);
+        });
+        svc.convo_ctrl.attach_abort(rid, jh.abort_handle());
+    };
+
+    if resume_clicked {
+        state.sessions_open = false;
+        state.scroll_pending_bottom = true;
+        let target_sid = if active_session_id.trim().is_empty() {
+            resolve_store_active_id(&svc.store)
+        } else {
+            active_session_id.to_string()
+        };
+        convo_remember_in_session(
+            &svc.store,
+            Some(&svc.ui),
+            Some(&target_sid),
+            "user",
+            "lanjutin",
+            "",
+            None,
+        );
+        spawn_chat_run(state, svc, target_sid, "lanjutin".to_string(), Vec::new());
+    } else if !stop_mode && (act.submitted || sh.clicked) && can_send {
         let raw_msg = state.input.text.trim().to_string();
         let atts = std::mem::take(&mut state.attachments);
         state.input.clear();
+        state.sessions_open = false;
         state.scroll_pending_bottom = true;
-        let svc_c = svc.clone();
+        let target_sid = if active_session_id.trim().is_empty() {
+            resolve_store_active_id(&svc.store)
+        } else {
+            active_session_id.to_string()
+        };
         if !atts.is_empty() {
             let prompt = if raw_msg.is_empty() {
                 "Analisis lampiran ini.".to_string()
@@ -409,65 +587,183 @@ pub fn draw_conversation(
             } else {
                 format!("{} {}", sum, raw_msg)
             };
-            convo_remember(&svc.store, Some(&svc.ui), "user", &user_log);
-            svc.ui.send(UiEvent::ConvoThinking(true));
-            svc.rt.spawn(async move {
-                let res = executor::handle_text_command_with_attachments(
-                    &svc_c,
-                    &prompt,
-                    &atts,
-                    true,
-                    RouterSurface::Conversation,
-                )
-                .await;
-                if !res.text.trim().is_empty() {
-                    convo_remember_with_cmd(
-                        &svc_c.store,
-                        Some(&svc_c.ui),
-                        "assistant",
-                        &res.text,
-                        &res.cmd,
-                        res.cmd_ok,
-                    );
+            convo_remember_in_session(
+                &svc.store,
+                Some(&svc.ui),
+                Some(&target_sid),
+                "user",
+                &user_log,
+                "",
+                None,
+            );
+            spawn_chat_run(state, svc, target_sid, prompt, atts);
+        } else {
+            match harness::parse(&raw_msg) {
+                ParsedInput::Command { name, args } => {
+                    if name == "new" || name == "baru" {
+                        let title = args.trim();
+                        let _ = session_create(
+                            &svc.store,
+                            Some(&svc.ui),
+                            if title.is_empty() { None } else { Some(title) },
+                        );
+                    } else {
+                        convo_remember_in_session(
+                            &svc.store,
+                            Some(&svc.ui),
+                            Some(&target_sid),
+                            "user",
+                            &raw_msg,
+                            "",
+                            None,
+                        );
+                        let svc_c = svc.clone();
+                        svc.rt.spawn(async move {
+                            let out = harness::run_command(&svc_c, &name, &args).await;
+                            if !out.trim().is_empty() {
+                                convo_remember_in_session(
+                                    &svc_c.store,
+                                    Some(&svc_c.ui),
+                                    Some(&target_sid),
+                                    "assistant",
+                                    &out,
+                                    "",
+                                    None,
+                                );
+                            }
+                        });
+                    }
                 }
-                svc_c.ui.send(UiEvent::ConvoThinking(false));
-            });
+                ParsedInput::Chat { text } => {
+                    convo_remember_in_session(
+                        &svc.store,
+                        Some(&svc.ui),
+                        Some(&target_sid),
+                        "user",
+                        &text,
+                        "",
+                        None,
+                    );
+                    spawn_chat_run(state, svc, target_sid, text, Vec::new());
+                }
+            }
+        }
+    }
+
+    // Floating Session Selector Dropdown (drawn last above scroll area & composer)
+    if state.sessions_open {
+        let drop_h = (sessions.len() as f32 * 30.0 + 10.0).clamp(40.0, 176.0);
+        let drop_r = Rect::new(notch_rect.x + 16.0, notch_rect.y + 66.0, 272.0, drop_h);
+        if input.left_pressed
+            && !drop_r.contains(input.mouse_x, input.mouse_y)
+            && !sess_btn_r.contains(input.mouse_x, input.mouse_y)
+        {
+            state.sessions_open = false;
             return;
         }
-        match harness::parse(&raw_msg) {
-            ParsedInput::Command { name, args } => {
-                convo_remember(&svc.store, Some(&svc.ui), "user", &raw_msg);
-                svc.rt.spawn(async move {
-                    let out = harness::run_command(&svc_c, &name, &args).await;
-                    if !out.trim().is_empty() {
-                        convo_remember(&svc_c.store, Some(&svc_c.ui), "assistant", &out);
-                    }
-                });
+        d2d.fill_rounded_rect(drop_r, 12.0, Color::rgb(18, 18, 22));
+        d2d.stroke_rounded_rect(drop_r, 12.0, 1.0, Color::white(0.16));
+
+        let inner_drop = drop_r.inset(6.0, 5.0);
+        let content_h = (sessions.len() as f32) * 30.0;
+        state
+            .sessions_scroll
+            .update_bounds(inner_drop.h, content_h, input);
+        state.sessions_scroll.handle_wheel(inner_drop, false, input);
+
+        d2d.push_clip_rect(inner_drop);
+        for (i, s) in sessions.iter().enumerate() {
+            let ry = inner_drop.y + i as f32 * 30.0 - state.sessions_scroll.offset;
+            let row_r = Rect::new(inner_drop.x, ry, inner_drop.w, 27.0);
+            if row_r.bottom() < inner_drop.y || row_r.y > inner_drop.bottom() {
+                continue;
             }
-            ParsedInput::Chat { text } => {
-                convo_remember(&svc.store, Some(&svc.ui), "user", &text);
-                svc.ui.send(UiEvent::ConvoThinking(true));
-                svc.rt.spawn(async move {
-                    let res = executor::handle_text_command_detailed(
-                        &svc_c,
-                        &text,
-                        true,
-                        RouterSurface::Conversation,
-                    )
-                    .await;
-                    if !res.text.trim().is_empty() {
-                        convo_remember_with_cmd(
-                            &svc_c.store,
-                            Some(&svc_c.ui),
-                            "assistant",
-                            &res.text,
-                            &res.cmd,
-                            res.cmd_ok,
-                        );
-                    }
-                    svc_c.ui.send(UiEvent::ConvoThinking(false));
-                });
+            let is_active = s.id == active_session_id;
+            let del_r = Rect::new(row_r.right() - 24.0, row_r.y + 3.5, 20.0, 20.0);
+            let dh = hits.register(
+                &format!("convo_sess_del_{}", i),
+                del_r,
+                CursorKind::Pointer,
+                Some("Hapus sesi ini".to_string()),
+                input,
+            );
+            let pick_r = Rect::new(row_r.x, row_r.y, (row_r.w - 26.0).max(40.0), row_r.h);
+            let rh = hits.register(
+                &format!("convo_sess_row_{}", i),
+                pick_r,
+                CursorKind::Pointer,
+                Some(s.title.clone()),
+                input,
+            );
+
+            if is_active || rh.hovered {
+                d2d.fill_rounded_rect(
+                    row_r,
+                    8.0,
+                    Color::white(if is_active { 0.13 } else { 0.07 }),
+                );
+            }
+            if is_active {
+                d2d.fill_circle(row_r.x + 10.0, row_r.center_y(), 3.0, Color::rgb(52, 211, 153));
+            } else if s.interrupted.is_some() {
+                d2d.fill_circle(row_r.x + 10.0, row_r.center_y(), 3.0, Color::rgb(251, 191, 36));
+            }
+
+            let meta_w = if !s.entries.is_empty() { 32.0 } else { 0.0 };
+            d2d.draw_text(
+                &s.title,
+                Rect::new(row_r.x + 19.0, row_r.y, (pick_r.w - 22.0 - meta_w).max(40.0), row_r.h),
+                &TextStyle::default()
+                    .size(11.0)
+                    .color(Color::white(if is_active { 0.96 } else { 0.80 }))
+                    .vcenter()
+                    .ellipsis(),
+            );
+            if !s.entries.is_empty() {
+                d2d.draw_text(
+                    &format!("({})", s.entries.len()),
+                    Rect::new(pick_r.right() - 30.0, row_r.y, 28.0, row_r.h),
+                    &TextStyle::default()
+                        .size(9.5)
+                        .color(Color::white(0.42))
+                        .right()
+                        .vcenter(),
+                );
+            }
+
+            d2d.fill_circle(
+                del_r.center_x(),
+                del_r.center_y(),
+                8.5,
+                Color::white(if dh.hovered { 0.14 } else { 0.0 }),
+            );
+            d2d.draw_text(
+                "×",
+                del_r,
+                &TextStyle::default()
+                    .size(12.5)
+                    .color(if dh.hovered {
+                        Color::rgb(248, 113, 113)
+                    } else {
+                        Color::white(0.45)
+                    })
+                    .center()
+                    .vcenter(),
+            );
+
+            if dh.clicked {
+                let _ = session_delete(&svc.store, Some(&svc.ui), &s.id);
+                state.scroll_pending_bottom = true;
+                break;
+            }
+            if rh.clicked {
+                let _ = session_switch(&svc.store, Some(&svc.ui), &s.id);
+                state.sessions_open = false;
+                state.scroll_pending_bottom = true;
+                break;
             }
         }
+        d2d.pop_clip_rect();
+        state.sessions_scroll.draw_v_bar(d2d, inner_drop, input);
     }
 }

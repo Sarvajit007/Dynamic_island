@@ -17,6 +17,476 @@ pub const ASK_CHIPS: &[&str] = &[
     "Kurs dolar hari ini?",
 ];
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlineMathResult {
+    pub expr: String,
+    pub value: f64,
+    pub display: String,
+    pub raw: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum MathTok {
+    Num(f64),
+    Plus,
+    Minus,
+    Mul,
+    Div,
+    Pow,
+    Percent,
+    LParen,
+    RParen,
+}
+
+fn parse_math_number(tok: &str) -> Option<f64> {
+    if tok.is_empty() {
+        return None;
+    }
+    let has_dot = tok.contains('.');
+    let has_comma = tok.contains(',');
+    let normalized = if has_dot && has_comma {
+        // e.g. 1.500,25 -> Indonesian thousands dots + decimal comma
+        let last_dot = tok.rfind('.')?;
+        let last_comma = tok.rfind(',')?;
+        if last_comma > last_dot {
+            tok.replace('.', "").replace(',', ".")
+        } else {
+            tok.replace(',', "")
+        }
+    } else if has_comma {
+        let parts: Vec<&str> = tok.split(',').collect();
+        if parts.len() == 2 && parts[1].len() == 3 && parts[0].len() <= 3 && parts[0] != "0" {
+            // Ambiguous like 1,500 — treat single comma in Indonesian input as decimal unless multiple commas
+            tok.replace(',', ".")
+        } else if parts.len() > 2 && parts[1..].iter().all(|p| p.len() == 3) {
+            tok.replace(',', "")
+        } else if parts.len() == 2 {
+            tok.replace(',', ".")
+        } else {
+            return None;
+        }
+    } else if has_dot {
+        let parts: Vec<&str> = tok.split('.').collect();
+        // Indonesian thousands grouping: e.g. 1.500 or 200.000 or 1.250.000
+        if parts.len() >= 2
+            && !parts[0].is_empty()
+            && parts[0].len() <= 3
+            && parts[0] != "0"
+            && parts[1..].iter().all(|p| p.len() == 3)
+        {
+            tok.replace('.', "")
+        } else if parts.len() == 2 {
+            tok.to_string()
+        } else {
+            return None;
+        }
+    } else {
+        tok.to_string()
+    };
+    normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn tokenize_math(s: &str) -> Option<Vec<MathTok>> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || c == '.' || c == ',' {
+            let start = i;
+            let mut has_digit = c.is_ascii_digit();
+            i += 1;
+            while i < chars.len()
+                && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == ',')
+            {
+                if chars[i].is_ascii_digit() {
+                    has_digit = true;
+                }
+                i += 1;
+            }
+            if !has_digit {
+                return None;
+            }
+            let slice: String = chars[start..i].iter().collect();
+            let val = parse_math_number(&slice)?;
+            out.push(MathTok::Num(val));
+            continue;
+        }
+        let tok = match c {
+            '+' => MathTok::Plus,
+            '-' | '−' | '–' => MathTok::Minus,
+            '*' | 'x' | 'X' | '×' | '·' => MathTok::Mul,
+            '/' | '÷' | ':' => MathTok::Div,
+            '^' => MathTok::Pow,
+            '%' => MathTok::Percent,
+            '(' => MathTok::LParen,
+            ')' => MathTok::RParen,
+            _ => return None,
+        };
+        out.push(tok);
+        i += 1;
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+struct MathParser<'a> {
+    toks: &'a [MathTok],
+    pos: usize,
+    op_count: usize,
+}
+
+impl<'a> MathParser<'a> {
+    fn peek(&self) -> Option<MathTok> {
+        self.toks.get(self.pos).copied()
+    }
+
+    fn parse_expr(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_term()?;
+        while let Some(tok) = self.peek() {
+            match tok {
+                MathTok::Plus | MathTok::Minus => {
+                    self.pos += 1;
+                    self.op_count += 1;
+                    let (rhs, is_pct) = self.parse_term_with_pct()?;
+                    let delta = if is_pct { lhs * (rhs / 100.0) } else { rhs };
+                    lhs = if matches!(tok, MathTok::Plus) {
+                        lhs + delta
+                    } else {
+                        lhs - delta
+                    };
+                    if !lhs.is_finite() {
+                        return None;
+                    }
+                }
+                _ => break,
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_term_with_pct(&mut self) -> Option<(f64, bool)> {
+        let saved = self.pos;
+        if let Some(MathTok::Num(n)) = self.peek() {
+            if matches!(self.toks.get(saved + 1), Some(MathTok::Percent))
+                && !matches!(
+                    self.toks.get(saved + 2),
+                    Some(MathTok::Mul | MathTok::Div | MathTok::Pow | MathTok::LParen)
+                )
+            {
+                self.pos = saved + 2;
+                self.op_count += 1;
+                return Some((n, true));
+            }
+        }
+        Some((self.parse_term()?, false))
+    }
+
+    fn parse_term(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_power()?;
+        while let Some(tok) = self.peek() {
+            match tok {
+                MathTok::Mul => {
+                    self.pos += 1;
+                    self.op_count += 1;
+                    let rhs = self.parse_power()?;
+                    lhs *= rhs;
+                }
+                MathTok::Div => {
+                    self.pos += 1;
+                    self.op_count += 1;
+                    let rhs = self.parse_power()?;
+                    if rhs.abs() < 1e-15 {
+                        return None;
+                    }
+                    lhs /= rhs;
+                }
+                MathTok::LParen => {
+                    // Implicit multiplication e.g. 2(3+4)
+                    self.op_count += 1;
+                    let rhs = self.parse_power()?;
+                    lhs *= rhs;
+                }
+                _ => break,
+            }
+            if !lhs.is_finite() {
+                return None;
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_power(&mut self) -> Option<f64> {
+        let base = self.parse_unary()?;
+        if matches!(self.peek(), Some(MathTok::Pow)) {
+            self.pos += 1;
+            self.op_count += 1;
+            let exp = self.parse_power()?;
+            if exp.abs() > 300.0 {
+                return None;
+            }
+            let res = base.powf(exp);
+            if !res.is_finite() {
+                return None;
+            }
+            return Some(res);
+        }
+        Some(base)
+    }
+
+    fn parse_unary(&mut self) -> Option<f64> {
+        match self.peek() {
+            Some(MathTok::Plus) => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            Some(MathTok::Minus) => {
+                self.pos += 1;
+                Some(-self.parse_unary()?)
+            }
+            _ => self.parse_postfix(),
+        }
+    }
+
+    fn parse_postfix(&mut self) -> Option<f64> {
+        let mut val = self.parse_primary()?;
+        while matches!(self.peek(), Some(MathTok::Percent)) {
+            self.pos += 1;
+            self.op_count += 1;
+            val /= 100.0;
+        }
+        Some(val)
+    }
+
+    fn parse_primary(&mut self) -> Option<f64> {
+        match self.peek()? {
+            MathTok::Num(n) => {
+                self.pos += 1;
+                Some(n)
+            }
+            MathTok::LParen => {
+                self.pos += 1;
+                let inner = self.parse_expr()?;
+                if !matches!(self.peek(), Some(MathTok::RParen)) {
+                    return None;
+                }
+                self.pos += 1;
+                Some(inner)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn format_math_outputs(val: f64) -> (String, String) {
+    let clean = if val.abs() < 1e-12 { 0.0 } else { val };
+    if (clean - clean.round()).abs() < 1e-9 && clean.abs() < 1e15 {
+        let iv = clean.round() as i64;
+        return (fmt_rupiah_int(iv), iv.to_string());
+    }
+    let rounded = (clean * 1_000_000.0).round() / 1_000_000.0;
+    let raw = format!("{:.6}", rounded)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string();
+    let display = if let Some((int_s, frac_s)) = raw.split_once('.') {
+        let neg = int_s.starts_with('-');
+        let abs_int: i64 = int_s.trim_start_matches('-').parse().unwrap_or(0);
+        let grouped = fmt_rupiah_int(abs_int);
+        if neg {
+            format!("-{},{}", grouped, frac_s)
+        } else {
+            format!("{},{}", grouped, frac_s)
+        }
+    } else {
+        raw.clone()
+    };
+    (display, raw)
+}
+
+/// Evaluates iPhone-style inline math expressions ending with `=`, e.g. `21 x 70 =` -> `1.470`.
+/// Returns `None` for non-math queries or incomplete/invalid expressions so normal AI prompts pass through.
+pub fn eval_inline_math(input: &str) -> Option<InlineMathResult> {
+    let trimmed = input.trim();
+    if trimmed.contains('\n') || !trimmed.ends_with('=') {
+        return None;
+    }
+    let expr = trimmed.strip_suffix('=')?.trim();
+    if expr.is_empty() || expr.contains('=') {
+        return None;
+    }
+    let toks = tokenize_math(expr)?;
+    let mut parser = MathParser {
+        toks: &toks,
+        pos: 0,
+        op_count: 0,
+    };
+    let val = parser.parse_expr()?;
+    if parser.pos != toks.len() || !val.is_finite() || parser.op_count == 0 {
+        return None;
+    }
+    let (display, raw) = format_math_outputs(val);
+    Some(InlineMathResult {
+        expr: expr.to_string(),
+        value: val,
+        display,
+        raw,
+    })
+}
+
+/// Instant macOS Spotlight-style app match for Mode Ask (launches apps locally without invoking AI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpotlightAppMatch {
+    pub key: String,
+    pub label: String,
+    pub app_id: Option<String>,
+}
+
+pub fn match_spotlight_app(input: &str) -> Option<SpotlightAppMatch> {
+    let apps = crate::backend::system::cached_installed_apps_nonblocking();
+    match_spotlight_app_with_cache(input, &apps)
+}
+
+fn match_spotlight_app_with_cache(
+    input: &str,
+    installed: &[crate::events::InstalledApp],
+) -> Option<SpotlightAppMatch> {
+    let trimmed = input.trim();
+    if trimmed.len() < 2
+        || trimmed.contains('\n')
+        || trimmed.ends_with('=')
+        || trimmed.ends_with('?')
+    {
+        return None;
+    }
+
+    let low = trimmed.to_lowercase();
+    let cleaned = low
+        .strip_prefix("buka ")
+        .or_else(|| low.strip_prefix("open "))
+        .or_else(|| low.strip_prefix("launch "))
+        .unwrap_or(&low)
+        .trim();
+    if cleaned.len() < 2 {
+        return None;
+    }
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 3 {
+        return None;
+    }
+
+    // Never hijack natural-language AI questions, prompts, or commands
+    const NON_APP_WORDS: &[&str] = &[
+        "apa", "siapa", "kenapa", "mengapa", "bagaimana", "gimana", "berapa", "kapan", "dimana",
+        "cara", "tolong", "buat", "buatkan", "tulis", "jelaskan", "cari", "ringkas", "terjemahkan",
+        "translate", "what", "why", "how", "who", "when", "where", "explain", "write", "make",
+        "fix", "help", "ke", "di", "yang", "itu", "ini", "untuk", "dengan", "dari",
+    ];
+    if words.iter().any(|w| NON_APP_WORDS.contains(w)) {
+        return None;
+    }
+
+    const EXTRA_APPS: &[(&str, &str, &[&str])] = &[
+        ("terminal", "Terminal", &["terminal", "wt", "windows terminal"]),
+        ("cmd", "Command Prompt", &["cmd", "command prompt"]),
+        ("powershell", "PowerShell", &["powershell", "pwsh"]),
+        ("chatgpt", "ChatGPT", &["chatgpt"]),
+        ("claude", "Claude", &["claude"]),
+    ];
+    for &(key, label, aliases) in EXTRA_APPS {
+        if aliases.iter().any(|&a| cleaned == a) {
+            return Some(SpotlightAppMatch {
+                key: key.to_string(),
+                label: label.to_string(),
+                app_id: None,
+            });
+        }
+    }
+
+    // 1. Exact alias match against curated APPS table (e.g. "chrome", "vscode", "spotify", "wa", "calc")
+    for def in crate::logic::intent::APPS {
+        if cleaned == def.key || def.aliases.iter().any(|&a| cleaned == a) {
+            return Some(SpotlightAppMatch {
+                key: def.key.to_string(),
+                label: def.label.to_string(),
+                app_id: None,
+            });
+        }
+    }
+
+    // 2. Match against cached Windows installed apps (AppsFolder + Start Menu shortcuts)
+    if cleaned.len() >= 3 {
+        let mut best: Option<(i32, usize, &crate::events::InstalledApp)> = None;
+        for app in installed {
+            let name_low = app.name.trim().to_lowercase();
+            if name_low.is_empty()
+                || name_low.contains("uninstall")
+                || name_low.contains("readme")
+                || name_low.contains("help")
+                || name_low.contains("manual")
+            {
+                continue;
+            }
+            let tier = if name_low == cleaned {
+                4
+            } else if name_low
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == cleaned)
+            {
+                3
+            } else if name_low.starts_with(cleaned) {
+                2
+            } else {
+                0
+            };
+            if tier > 0 {
+                let name_len = name_low.len();
+                let replace = match best {
+                    None => true,
+                    Some((bt, bl, _)) => tier > bt || (tier == bt && name_len < bl),
+                };
+                if replace {
+                    best = Some((tier, name_len, app));
+                }
+            }
+        }
+        if let Some((_, _, app)) = best {
+            return Some(SpotlightAppMatch {
+                key: app.name.clone(),
+                label: app.name.clone(),
+                app_id: Some(app.id.clone()),
+            });
+        }
+    }
+
+    // 3. Curated prefix autocomplete for >= 4 chars (e.g. "chro" -> Chrome, "spot" -> Spotify, "disc" -> Discord)
+    if cleaned.len() >= 4 && words.len() == 1 {
+        for def in crate::logic::intent::APPS {
+            if def.key.starts_with(cleaned)
+                || def.label.to_lowercase().starts_with(cleaned)
+                || def
+                    .aliases
+                    .iter()
+                    .any(|a| a.len() >= 4 && a.starts_with(cleaned))
+            {
+                return Some(SpotlightAppMatch {
+                    key: def.key.to_string(),
+                    label: def.label.to_string(),
+                    app_id: None,
+                });
+            }
+        }
+    }
+
+    None
+}
+
 pub fn strip_tool_markup(t: &str) -> String {
     let mut x = t.to_string();
     for (open, close) in [
@@ -480,5 +950,88 @@ mod tests {
         let s = "İstanbul <invoke name=\"weather\"><parameter name=\"location\">İzmir</parameter></invoke> cerah.";
         let out = strip_tool_markup(s);
         assert_eq!(out, "İstanbul  cerah.");
+    }
+
+    #[test]
+    fn inline_math_evaluates_iphone_style_equals_expressions() {
+        let m1 = eval_inline_math("21 x 70 =").unwrap();
+        assert_eq!(m1.raw, "1470");
+        assert_eq!(m1.display, "1.470");
+
+        let m2 = eval_inline_math("(15 + 5) / 4 =").unwrap();
+        assert_eq!(m2.raw, "5");
+        assert_eq!(m2.display, "5");
+
+        let m3 = eval_inline_math("200.000 - 20% =").unwrap();
+        assert_eq!(m3.raw, "160000");
+        assert_eq!(m3.display, "160.000");
+
+        let m4 = eval_inline_math("10 / 4 =").unwrap();
+        assert_eq!(m4.raw, "2.5");
+        assert_eq!(m4.display, "2,5");
+
+        let m5 = eval_inline_math("50% * 80 =").unwrap();
+        assert_eq!(m5.raw, "40");
+
+        let m6 = eval_inline_math("2^10 =").unwrap();
+        assert_eq!(m6.raw, "1024");
+        assert_eq!(m6.display, "1.024");
+
+        let m7 = eval_inline_math("2(3 + 4) =").unwrap();
+        assert_eq!(m7.raw, "14");
+
+        // Must NOT trigger without trailing '=', on division by zero, bare single number, or natural text
+        assert!(eval_inline_math("21 x 70").is_none());
+        assert!(eval_inline_math("10 / 0 =").is_none());
+        assert!(eval_inline_math("42 =").is_none());
+        assert!(eval_inline_math("apa itu 2 + 2 =").is_none());
+    }
+
+    #[test]
+    fn spotlight_matches_bare_apps_without_hijacking_ai_questions() {
+        let installed = vec![
+            crate::events::InstalledApp {
+                id: "Antigravity.App".into(),
+                name: "Antigravity".into(),
+                aumid: "Antigravity.App".into(),
+                path: String::new(),
+                use_count: 0,
+            },
+            crate::events::InstalledApp {
+                id: "CapCut.App".into(),
+                name: "CapCut".into(),
+                aumid: "CapCut.App".into(),
+                path: String::new(),
+                use_count: 0,
+            },
+        ];
+
+        assert_eq!(
+            match_spotlight_app_with_cache("chrome", &installed).map(|m| m.label),
+            Some("Chrome".to_string())
+        );
+        assert_eq!(
+            match_spotlight_app_with_cache("buka spotify", &installed).map(|m| m.label),
+            Some("Spotify".to_string())
+        );
+        assert_eq!(
+            match_spotlight_app_with_cache("vscode", &installed).map(|m| m.label),
+            Some("VS Code".to_string())
+        );
+        assert_eq!(
+            match_spotlight_app_with_cache("antigravity", &installed).map(|m| m.label),
+            Some("Antigravity".to_string())
+        );
+        assert_eq!(
+            match_spotlight_app_with_cache("cap", &installed).map(|m| m.label),
+            Some("CapCut".to_string())
+        );
+
+        // Must NOT hijack questions, sentences, or math
+        assert!(match_spotlight_app_with_cache("chrome kenapa lemot", &installed).is_none());
+        assert!(match_spotlight_app_with_cache("cara hapus cache chrome", &installed).is_none());
+        assert!(match_spotlight_app_with_cache("apa itu vscode", &installed).is_none());
+        assert!(match_spotlight_app_with_cache("21 x 70 =", &installed).is_none());
+        assert!(match_spotlight_app_with_cache("gimana cara pakai figma", &installed).is_none());
     }
 }

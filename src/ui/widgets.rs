@@ -564,7 +564,7 @@ impl TextInputState {
             for k in &input.keys {
                 match k.vk {
                     VK_RETURN => {
-                        if is_multiline && k.shift {
+                        if is_multiline && (k.shift || k.alt) {
                             self.delete_selection();
                             let c = self.cursor.min(self.text.len());
                             self.text.insert(c, '\n');

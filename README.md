@@ -2,80 +2,95 @@
   <img src="assets/logo.png" alt="SelaBar Logo" width="96" />
 </p>
 
-<h1 align="center">SelaBar v0.2.0</h1>
+<h1 align="center">SelaBar v0.3.0</h1>
 
 <p align="center">
-  <strong>Dynamic Notch &amp; Desktop AI Companion untuk Windows (Pure Rust + Direct2D)</strong>
+  <strong>Dynamic Island, Dynamic Notch &amp; Desktop AI Companion untuk Windows (Pure Rust + Direct2D)</strong>
 </p>
 
 <p align="center">
-  <img src="assets/preview/hero-desktop.png" alt="SelaBar Dynamic Notch & Ambient Glow di Desktop Windows" width="860" />
+  <img src="assets/preview/hero-desktop.png" alt="SelaBar v0.3.0 Dynamic Island & AI Companion di Desktop Windows" width="860" />
 </p>
 
 ---
 
-**SelaBar** adalah aplikasi Dynamic Notch native Windows yang ringan (~12 MB), responsif, dan bebas WebView. Proyek ini merupakan *fork* dan pengembangan lanjutan dari [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) oleh **Bruh Labs** (`yashsrivasta7a`). Dibangun dengan Rust, Direct2D, dan Win32 API untuk menghadirkan asisten AI suara/teks, kontrol musik dengan lirik *real-time*, notifikasi pintar, rak file cepat, kalender Indonesia, serta sistem persetujuan aksi agen (*Approval Card*) langsung di bagian atas layar.
+## Video Peluncuran SelaBar v0.3.0
 
-## Cuplikan Fitur Unggulan
+<p align="center">
+  <a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">
+    <img src="assets/preview/video-poster.png" alt="Tonton Video Peluncuran SelaBar v0.3.0 (1080p60)" width="820" />
+  </a>
+</p>
 
-| Notch Tertutup + Lirik Real-Time | Home Glance + Ambient Album Glow |
+<p align="center">
+  <strong><a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">▶ Putar / Unduh Launch Film (MP4 1080p60)</a></strong> &nbsp;•&nbsp;
+  <a href="assets/video/SelaBar-v0.3.0-Launch-16x9.mp4">Salinan MP4 di Repositori</a> &nbsp;•&nbsp;
+  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest">Unduh SelaBar v0.3.0</a>
+</p>
+
+---
+
+**SelaBar** adalah aplikasi Dynamic Island & Dynamic Notch native Windows yang ringan (~14 MB), responsif, dan bebas WebView. Proyek ini merupakan *fork* dan pengembangan lanjutan dari [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) oleh **Bruh Labs** (`yashsrivasta7a`). Dibangun dengan Rust, Direct2D, dan Win32 API untuk menghadirkan asisten AI suara/teks/layar, kontrol musik dengan lirik *real-time*, notifikasi pintar, rak file cepat, kalender Indonesia, serta pengingat rapat 1-klik langsung di tepi layar.
+
+## Cuplikan Fitur Unggulan (UI Baru v0.3.0)
+
+| Home Glance & Hover Tab Dock | Closed Dynamic Island + Lirik Real-Time |
 | :---: | :---: |
-| <img src="assets/preview/closed-lyrics.png" alt="Notch Tertutup dengan Lirik Real-Time" width="420" /> | <img src="assets/preview/home-glance.png" alt="Home Glance dengan Companion, Musik, & Ambient Glow" width="420" /> |
-| **Music & Synced Lyrics** | **Kalender + Libur Nasional Indonesia** |
-| <img src="assets/preview/music-lyrics.png" alt="Music Player & Lirik Tersinkronisasi Real-Time" width="420" /> | <img src="assets/preview/calendar.png" alt="Kalender Bulanan dengan Libur Nasional Indonesia" width="420" /> |
-| **Ask AI (`Ctrl+Alt+C`)** | **Live Voice AI (`Ctrl+Alt+V`)** |
-| <img src="assets/preview/ask-ai.png" alt="Ask AI Popup Cepat dengan Aurora Rim" width="420" /> | <img src="assets/preview/voice-ai.png" alt="Live Voice AI Mendengarkan Lokal" width="420" /> |
+| <img src="assets/preview/home-glance.png" alt="Dynamic Island Home Glance dengan Hover Tab Dock" width="420" /> | <img src="assets/preview/closed-lyrics.png" alt="Closed Dynamic Island Idle & Lirik Real-Time" width="420" /> |
+| **Music & Synced Lyrics** | **New Mode Ask: Kalkulator, Spotlight & AI** |
+| <img src="assets/preview/music-lyrics.png" alt="Music Player & Lirik Tersinkronisasi Real-Time" width="420" /> | <img src="assets/preview/ask-ai.png" alt="Mode Ask Minimalis Baru dengan Kalkulator, Spotlight & AI" width="420" /> |
+| **Calendar Indonesia & Smart Meeting Join** | **Clipboard, Files Shelf & Focus Timer** |
+| <img src="assets/preview/calendar.png" alt="Kalender Indonesia & Smart Meeting Join Google Meet, Teams, Zoom" width="420" /> | <img src="assets/preview/extras-shelf-focus.png" alt="Clipboard, Files Shelf & Pomodoro Focus Desk" width="420" /> |
+
+<p align="center">
+  <strong>Live Voice AI (<code>Ctrl+Alt+V</code>) &amp; Silent Screen AI (<code>Ctrl+Alt+Z</code>)</strong><br />
+  <img src="assets/preview/voice-ai.png" alt="Live Voice AI Whisper & Silent Fullscreen Screen AI" width="520" />
+</p>
 
 ## Fitur Utama
 
-### 1. Dynamic Notch Native, Installer & Auto-Update
-- **Animasi Spring Mulus (Direct2D + Win32)**: Ukuran notch fleksibel (**Kecil / Normal / Besar**), *pin* agar tetap terbuka, serta *auto-tuck* otomatis saat aplikasi lain masuk mode fullscreen.
-- **Installer Resmi + Auto-Update Bawaan**: Tersedia `SelaBar-v0.2.0-Setup.exe` (terdaftar rapi di *Windows Settings → Apps* untuk uninstall bersih + shortcut Start Menu & Desktop) serta pemeriksaan pembaruan langsung ke GitHub Releases di **Settings → General**.
-- **Z-Order Anti-Overlap & Single-Instance Guard**: Tetap rapi di atas bilah atas maupun dock desktop (seperti *MyDockFinder*), serta mencegah aplikasi terbuka ganda saat diluncurkan ulang.
+### 1. Dynamic Island Mode (Borderless `#000000`) & Classic Notch
+- **Dua Gaya Tampilan**: Pilih **Dynamic Island** (pil melayang hitam pekat `#000000` tanpa border dengan dimensi proporsional) atau **Classic Notch** di **Settings**, dengan animasi spring mulus via Direct2D + Win32.
+- **Hover Tab Dock & Gestur Geser 2 Jari**: Saat di mode Island, ikon tab disembunyikan bersih — arahkan kursor ke tepi bawah untuk mengekspansi *tab dock* ke bawah atau gunakan geser 2 jari untuk berpindah tab, lengkap dengan penempatan privacy LED yang rapi.
+- **Auto-Shrink Pintar (Termasuk Browser Chromium & Ardia)**: Deteksi jendela aktif serta *auto-shrink* di browser berbasis Chromium (Chrome, Edge, Brave, **Ardia**) dan *auto-tuck* saat layar penuh.
 - **6 Tab Terintegrasi**:
-  - **Home (Glance)**: Ringkasan jam, tanggal, status media/meeting, dan daftar tugas cepat.
-  - **Clipboard & Files (Shelf)**: Rak drag-and-drop file sementara sekaligus riwayat clipboard teks dan gambar cepat.
-  - **Music & Lyrics + Sound Output Switcher**: Kontrol media Windows (SMTC), lirik tersinkronisasi *real-time* (LRCLIB) dengan lebar notch dinamis menyesuaikan panjang lirik, **Ambient Album Art Glow**, serta panel **Sound Output & Volume** (klik ikon headphone) untuk mengganti perangkat playback (*Speakers*, *Earbuds*, *Bluetooth*) 1-klik.
+  - **Home (Glance)**: Ringkasan jam (`24 Jam / 12 Jam`), tanggal, status media/meeting, maskot Cloud 3D, dan daftar tugas cepat.
+  - **Clipboard & Files (Shelf)**: Rak drag-and-drop file sementara sekaligus riwayat clipboard teks & gambar cepat.
+  - **Music & Lyrics + Sound Output Switcher**: Kontrol media Windows (SMTC), lirik tersinkronisasi *real-time* (LRCLIB) dengan lebar Island dinamis mengikuti panjang lirik, **Ambient Album Art Glow**, serta panel **Sound Output & Volume** (klik ikon headphone).
   - **Calendar**: Kalender bulanan lengkap dengan penandaan hari Minggu serta tanggal merah **Hari Libur Nasional & Cuti Bersama Indonesia (2025–2027)** secara offline.
-  - **Notifications (+ Klik Kanan DND)**: Pusat riwayat notifikasi Windows lengkap dengan tombol salin **OTP** 1-klik, balas cepat, serta mode *Do Not Disturb*.
-  - **Chat AI (`Alt+C`)**: Antarmuka percakapan AI langsung dari notch dengan dukungan tempel gambar, file, maupun isi clipboard ala TUI.
+  - **Notifications (+ Klik Kanan DND)**: Pusat riwayat notifikasi Windows dengan tombol salin **OTP** 1-klik, balas cepat, dan mode *Do Not Disturb*.
+  - **Chat AI (`Alt+C`) — Multi-Sesi & Pemulihan Konteks (`↻ Lanjut`)**: Tambah dan berpindah sesi obrolan baru (`+ Baru`, `/new`) tanpa mengganggu obrolan sebelumnya, tombol **Stop**, serta pemulihan konteks otomatis (**↻ Lanjut** / `"lanjutin"`) bila eksekusi terhenti atau terkena limit.
 
-### 2. Companion Interaktif & Focus Timer
-- Maskot 3D interaktif yang bereaksi terhadap musik, aktivitas suara (partikel audio), dan **Focus Timer**.
-- Mode **Auto Sleep** (otomatis tidur di atas jam 22:00 atau saat idle) serta opsi karakter dan jadwal yang dapat dikustomisasi di **Settings**.
+### 2. New Mode Ask (`Ctrl+Alt+C`): Kalkulator Instan & Spotlight Launcher
+- **Desain Minimalis Baru**: Menampilkan maskot **Cloud** di sisi kiri tanpa garis pemisah dan tanpa ikon translate, dengan input multi-baris rapi serta Aurora bottom rim.
+- **Kalkulator Instan (`=`)**: Ketik ekspresi matematika diakhiri `=` (misal `21 x 70 =`) dan hasil (`1.470`) langsung tampil beserta tombol **↵ Salin** instan tanpa memanggil AI.
+- **Spotlight App Launcher**: Ketik nama aplikasi (misal `chrome`) dan SelaBar langsung menawarkan tombol **↵ Buka** secepat Spotlight macOS tanpa membebani AI.
 
-### 3. Live Voice AI, Dikte Lokal (Whisper CPU/CUDA) & Edge Neural TTS
-- **Shortcut Cepat**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Dikte langsung ke kursor**), `Ctrl+Alt+C` (**Ask AI** popup cepat), dan `Esc` untuk membatalkan sesi AI/suara maupun menutup popup aktif secara bersih tanpa tumpang tindih.
-- **Downloader Model Whisper Bawaan**: Jika model suara belum terpasang saat tombol mic/hotkey ditekan, popup langsung menawarkan pilihan ke **Chat** atau **Download** (**CPU ~190 MB** untuk semua PC atau **CUDA ~882 MB** untuk GPU NVIDIA). Semua aset tersimpan di `%APPDATA%\SelaBar\`.
-- **Pure Rust Edge Neural TTS + Auto-Fallback Offline**: Suara neural alami (*Gadis / Ardi*) secara default saat online dengan tuning emosi/EQ, otomatis beralih ke suara offline Windows (*Andika*) jika tanpa internet, plus durasi tampil teks diperpanjang saat TTS dimatikan.
+### 3. Smart Meeting Join (Google Meet, Microsoft Teams & Zoom)
+- Popup alarm & jadwal rapat di Dynamic Island dilengkapi tombol **Join** 1-klik:
+  - **Google Meet**: Langsung membuka tab baru di browser aktif.
+  - **Microsoft Teams & Zoom**: Otomatis mengecek aplikasi desktop terlebih dahulu dan *fallback* mulus ke versi web apabila aplikasi desktop tidak terpasang.
 
-### 4. Multi-Provider AI (Auto-Fallback) & Optimasi AI Harness
-- **Multi-Provider Endpoint (Konfigurasi Awal Bersih)**: Mendukung **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible** (OpenAI, Groq, OpenRouter, dll.), serta **Local / Custom Router** (Ollama, `http://localhost` & `https://`) tanpa endpoint pribadi/bawaan yang terisi otomatis saat instalasi baru. Bila satu provider terkena *rate limit* atau error, SelaBar otomatis berpindah ke provider lain yang terisi.
-- **Optimasi AI Harness (Browser Batch & Web Search Paralel)**: Otomasi halaman web/formulir/kuis mendukung pembacaan urutan visual (`@bN`), aksi *batch* + auto-scroll, serta pencarian web paralel (`web_search`, `web_fetch`, `weather`, `currency_rate`) langsung di latar belakang.
-- **Mode Akses AI (`Auto` vs `Manual`)**: Dapat diatur di **Settings → General**:
-  - **Auto**: Aksi aman/baca langsung berjalan dan hanya menampilkan kartu izin (*Approval Card*) untuk aksi penting atau berisiko.
-  - **Manual**: Meminta persetujuan untuk setiap aksi AI.
+### 4. Silent Fullscreen Screen AI (`Ctrl+Alt+Z`), Live Voice AI & Whisper
+- **Silent Fullscreen Screen AI (`Ctrl+Alt+Z`)**: Tangkap layar penuh secara instan tanpa kedip dan langsung kirim ke Chat AI untuk dianalisis tanpa perlu menempel gambar manual.
+- **Shortcut Suara & AI**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Dikte langsung ke kursor**), `Ctrl+Alt+C` (**Mode Ask** cepat), serta `Esc` (dengan penghentian suara yang bersih saat berpindah ke Mode Ask).
+- **Downloader Model Whisper Bawaan & Edge Neural TTS**: Pilihan unduhan model **CPU (~190 MB)** atau **CUDA (~882 MB)** ke `%APPDATA%\SelaBar\`, serta suara neural alami (*Gadis / Ardi*) dengan fallback otomatis ke suara offline Windows (*Andika*).
 
-### 5. Approval Card Multi-Provider & Antrean Cerdas
-- **Integrasi Agen Eksternal via Named Pipe**: Menampilkan kartu izin aksi dari **OpenCode**, **ZCode**, maupun **SelaBar AI** lengkap dengan *badge* nama provider.
-- **Antrean Anti-Tabrak**: Jika sesi **Voice AI** atau **Ask** sedang berlangsung, kartu persetujuan baru akan mengantre dan baru muncul setelah sesi suara selesai.
+### 5. Companion Interaktif, Focus Timer & Perbaikan Stabilitas v0.3.0
+- Maskot 3D interaktif dengan **Focus Timer (Pomodoro)**, partikel audio, dan mode **Auto Sleep**.
+- **Perbaikan Stabilitas v0.3.0**: Perbaikan UIA notifikasi **ZapFast / WhatsApp** (keluar dari fokus kolom chat sebelum pencarian & adaptif terhadap ukuran jendela), perbaikan bug Voice tidak berhenti penuh saat beralih ke Mode Ask, serta penyempurnaan tata letak Installer Setup v0.3.0.
+- **Installer Resmi & Auto-Update**: Tersedia `SelaBar-v0.3.0-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
 
-### 6. Notifikasi Pintar (WhatsApp Web, ZapFast & Panggilan Masuk)
-- **Tinggi Popup Adaptif**: Ukuran kartu notifikasi otomatis menyesuaikan panjang pesan agar tombol aksi selalu proporsional dan nyaman diklik.
-- **Routing Chat Langsung**: Klik notifikasi **ZapFast** langsung memfokuskan dan membuka obrolan tujuan (`Ctrl+K`) tanpa UIA; notifikasi **WhatsApp Web** langsung beralih ke tab browser yang tepat tanpa menumpuk tab baru.
-- **Notifikasi Panggilan Masuk**: Menampilkan notifikasi panggilan masuk dengan tombol cepat **Buka** (langsung fokus ke jendela aplikasi/tab panggilan) dan **Tutup** — ringan dan tidak mengganggu alur panggilan.
-
-### 7. Keamanan & Privasi
-- **Penyimpanan API Key Terenkripsi (DPAPI)**: API Key dienkripsi memakai *Windows Data Protection API* per-pengguna (tidak tersimpan sebagai teks biasa di `store.json`), dengan penulisan konfigurasi secara atomik.
-- **Validasi Aksi & Jaringan**: Memblokir akses ke IP privat/link-local pada fetch eksternal (anti-SSRF), protokol/LOLBin berbahaya, serta memvalidasi perintah shell *read-only* secara ketat.
-- **Named Pipe Lokal**: Server named pipe hanya menerima koneksi lokal (`reject_remote_clients`) dengan batas ukuran payload.
+### 6. Multi-Provider AI (Auto-Fallback), Approval Card & Keamanan
+- Mendukung **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible**, serta **Local / Custom Router** dengan auto-fallback bila salah satu endpoint limit/error, serta mode akses **Auto / Manual**.
+- API Key dienkripsi per-pengguna menggunakan **Windows DPAPI**, disertai perlindungan anti-SSRF pada `web_fetch`, validasi perintah read-only, dan named pipe khusus koneksi lokal untuk integrasi Approval Card **OpenCode / ZCode / SelaBar AI**.
 
 ---
 
 ## Cara Download & Menjalankan (GitHub Releases)
 
-1. **Rekomendasi (Installer)**: Unduh **`SelaBar-v0.2.0-Setup.exe`** dari halaman [GitHub Releases](https://github.com/kyyyyraa/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\SelaBar`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
-2. **Opsi Portabel**: Unduh **`SelaBar-v0.2.0-win64-portable.zip`** atau **`SelaBar.exe`** langsung.
+1. **Rekomendasi (Installer)**: Unduh **`SelaBar-v0.3.0-Setup.exe`** dari halaman [GitHub Releases](https://github.com/kyyyyraa/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\SelaBar`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
+2. **Opsi Portabel**: Unduh **`SelaBar-v0.3.0-win64-portable.zip`** atau **`SelaBar.exe`** langsung.
 3. *(Opsional)* Untuk mengaktifkan input suara offline (Whisper), tekan `Ctrl+Alt+V` lalu pilih **Download** → pilih versi **CPU (~190 MB)** atau **CUDA (~882 MB)**.
 4. Buka **Settings → General** untuk mengisi Google Gemini (AI Studio API Key), endpoint OpenAI-Compatible, dan/atau Local Router milikmu, serta Mode Akses (**Auto / Manual**).
 
@@ -85,7 +100,8 @@
 | :--- | :--- |
 | `Ctrl+Alt+V` | Live Voice AI |
 | `Ctrl+Alt+D` | Dikte suara langsung ke aplikasi aktif |
-| `Ctrl+Alt+C` | Ask AI (popup cepat) |
+| `Ctrl+Alt+C` | New Mode Ask (Kalkulator, Spotlight App Launcher & Tanya AI) |
+| `Ctrl+Alt+Z` | Screenshot layar penuh senyap (tanpa kedip) langsung ke Chat AI |
 | `Alt+C` | Buka tab Chat AI |
 | `Esc` | Hentikan AI / Voice atau tutup popup aktif |
 
@@ -99,7 +115,7 @@ Prasyarat: Rust toolchain stabil + Windows 10/11 SDK (`rc.exe`).
 # Jalankan unit test
 cargo test -- --skip resolves_whisper_cuda_and_model_locally
 
-# Build binary release (otomatis menyematkan icon.ico & metadata v0.2.0)
+# Build binary release (otomatis menyematkan icon.ico & metadata v0.3.0)
 cargo build --release --bin SelaBar
 
 # Kemas aset rilis ke folder dist\

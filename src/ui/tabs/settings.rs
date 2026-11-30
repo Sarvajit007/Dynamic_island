@@ -303,7 +303,38 @@ pub fn draw_settings(
     match state.section {
         SettingsSection::Notch => {
             y = group_label(d2d, inner.x, y, w, "Tampilan & Jam");
-            draw_card_box(d2d, Rect::new(inner.x, y, w, 88.0));
+            draw_card_box(d2d, Rect::new(inner.x, y, w, 136.0));
+            d2d.draw_text(
+                "Bentuk Bar",
+                Rect::new(inner.x + 12.0, y + 6.0, 190.0, 18.0),
+                &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
+            );
+            d2d.draw_text(
+                "Notch menempel atas · Island melayang + tab bawah",
+                Rect::new(inner.x + 12.0, y + 25.0, (w - 186.0).max(120.0), 16.0),
+                &TextStyle::default().size(10.0).color(Color::white(0.48)).vcenter().ellipsis(),
+            );
+            if let Some(mode) = draw_segmented(
+                d2d,
+                hits,
+                "set_shell_mode",
+                Rect::new(inner.x + w - 172.0, y + 11.0, 160.0, 26.0),
+                &[("notch", "Notch"), ("island", "Island")],
+                &settings.shell_mode,
+                None,
+                input,
+            ) {
+                patch_str(store, ui, "shellMode", &mode);
+            }
+            y += 48.0;
+            d2d.draw_line(
+                inner.x + 12.0,
+                y,
+                inner.x + w - 12.0,
+                y,
+                1.0,
+                Color::white(0.06),
+            );
             d2d.draw_text(
                 "Ukuran Notch",
                 Rect::new(inner.x + 12.0, y, 130.0, 40.0),
@@ -1218,6 +1249,7 @@ pub fn draw_settings(
                             settings.hotkey_dictate.as_str(),
                             settings.hotkey_ask.as_str(),
                             settings.hotkey_chat.as_str(),
+                            settings.hotkey_screen_ai.as_str(),
                         ];
                         let dup = cur.iter().enumerate().any(|(j, existing)| {
                             j != rec_idx && existing.eq_ignore_ascii_case(&combo)
@@ -1230,6 +1262,7 @@ pub fn draw_settings(
                                 "hotkeyDictate",
                                 "hotkeyAsk",
                                 "hotkeyChat",
+                                "hotkeyScreenAi",
                             ];
                             let mut next = HotkeyBindings::from_settings(settings);
                             match rec_idx {
@@ -1237,6 +1270,7 @@ pub fn draw_settings(
                                 1 => next.dictate = combo.clone(),
                                 2 => next.ask = combo.clone(),
                                 3 => next.chat = combo.clone(),
+                                4 => next.screen_ai = combo.clone(),
                                 _ => {}
                             }
                             patch_str(store, ui, setting_keys[rec_idx], &combo);
@@ -1258,11 +1292,12 @@ pub fn draw_settings(
             } else {
                 String::new()
             };
-            let hk_rows: [(&str, &str); 4] = [
+            let hk_rows: [(&str, &str); 5] = [
                 ("Live Voice AI", settings.hotkey_voice.as_str()),
                 ("Dikte ke Kursor", settings.hotkey_dictate.as_str()),
                 ("Tanya AI (Ask)", settings.hotkey_ask.as_str()),
                 ("Chat AI", settings.hotkey_chat.as_str()),
+                ("Layar Penuh ke AI", settings.hotkey_screen_ai.as_str()),
             ];
             let err_h = if err_text.is_empty() { 0.0 } else { 22.0 };
             let hk_h = hk_rows.len() as f32 * 36.0 + 38.0 + err_h;
@@ -1343,6 +1378,7 @@ pub fn draw_settings(
                 m.insert("hotkeyDictate".to_string(), Value::String(def.dictate.clone()));
                 m.insert("hotkeyAsk".to_string(), Value::String(def.ask.clone()));
                 m.insert("hotkeyChat".to_string(), Value::String(def.chat.clone()));
+                m.insert("hotkeyScreenAi".to_string(), Value::String(def.screen_ai.clone()));
                 store.patch_settings(Some(ui), m);
                 state.recording_hotkey = None;
                 state.hotkey_err.clear();
