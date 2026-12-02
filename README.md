@@ -16,16 +16,11 @@
 
 ## Video Peluncuran SelaBar v0.3.0
 
-<p align="center">
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">
-    <img src="assets/preview/video-poster.png" alt="Tonton Video Peluncuran SelaBar v0.3.0 (1080p60)" width="820" />
-  </a>
-</p>
+https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 <p align="center">
-  <strong><a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">▶ Putar / Unduh Launch Film (MP4 1080p60)</a></strong> &nbsp;•&nbsp;
-  <a href="assets/video/SelaBar-v0.3.0-Launch-16x9.mp4">Salinan MP4 di Repositori</a> &nbsp;•&nbsp;
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest">Unduh SelaBar v0.3.0</a>
+  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest">Unduh SelaBar v0.3.0</a> &nbsp;•&nbsp;
+  <a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">Unduh Video Kualitas Penuh (MP4 1080p60)</a>
 </p>
 
 ---
