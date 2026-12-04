@@ -3,7 +3,7 @@ use crate::backend::system;
 use crate::events::UiSender;
 use crate::logic::ask::{format_tanggal_id, month_name_id};
 use crate::logic::holidays::holiday_for;
-use crate::state::{now_unix_ms, CalendarEvent, ReminderItem};
+use crate::state::{now_unix_ms, tr, CalendarEvent, ReminderItem};
 use crate::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
 use crate::ui::icons::IconId;
 use crate::ui::widgets::{
@@ -116,12 +116,44 @@ fn to_epoch_ms(d: NaiveDate, hhmm: &str) -> i64 {
         .unwrap_or_else(now_unix_ms)
 }
 
+fn month_name_en(m: u32) -> &'static str {
+    match m {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "",
+    }
+}
+
+fn format_date_en_long(d: NaiveDate) -> String {
+    let dow = match d.weekday() {
+        chrono::Weekday::Mon => "Monday",
+        chrono::Weekday::Tue => "Tuesday",
+        chrono::Weekday::Wed => "Wednesday",
+        chrono::Weekday::Thu => "Thursday",
+        chrono::Weekday::Fri => "Friday",
+        chrono::Weekday::Sat => "Saturday",
+        chrono::Weekday::Sun => "Sunday",
+    };
+    format!("{}, {} {} {}", dow, d.day(), month_name_en(d.month()), d.year())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_calendar(
     d2d: &mut D2dEngine,
     hits: &mut HitRegistry,
     notch_rect: Rect,
     is_24h: bool,
+    is_id: bool,
     events: &[CalendarEvent],
     reminders: &[ReminderItem],
     state: &mut CalendarTabState,
@@ -142,12 +174,13 @@ pub fn draw_calendar(
     draw_frost_card(d2d, left, false, None);
     draw_frost_card(d2d, right, false, None);
 
-    // Left: #f87171 uppercase Indonesian month + < > nav
-    let hdr_txt = format!(
-        "{} {}",
-        month_name_id(state.view_month).to_uppercase(),
-        state.view_year
-    );
+    // Left: #f87171 uppercase month + < > nav
+    let month_lbl = if is_id {
+        month_name_id(state.view_month)
+    } else {
+        month_name_en(state.view_month)
+    };
+    let hdr_txt = format!("{} {}", month_lbl.to_uppercase(), state.view_year);
     d2d.draw_text(
         &hdr_txt,
         Rect::new(left.x + 14.0, left.y + 10.0, 128.0, 20.0),
@@ -167,7 +200,7 @@ pub fn draw_calendar(
         12.0,
         Color::white(0.70),
         Color::white(0.09),
-        Some("Previous month"),
+        Some(tr(is_id, "Previous month", "Bulan sebelumnya")),
         input,
     ) {
         if state.view_month == 1 {
@@ -186,7 +219,7 @@ pub fn draw_calendar(
         12.0,
         Color::white(0.70),
         Color::white(0.09),
-        Some("Next month"),
+        Some(tr(is_id, "Next month", "Bulan berikutnya")),
         input,
     ) {
         if state.view_month == 12 {
@@ -197,10 +230,14 @@ pub fn draw_calendar(
         }
     }
 
-    // Weekday row (Mon-Sun: S S R K J S M — Minggu colored red)
+    // Weekday row (Mon-Sun — Sunday colored red)
     let gx = left.x + 12.0;
     let cw = (left.w - 24.0) / 7.0;
-    let dows = ["S", "S", "R", "K", "J", "S", "M"];
+    let dows = if is_id {
+        ["S", "S", "R", "K", "J", "S", "M"]
+    } else {
+        ["M", "T", "W", "T", "F", "S", "S"]
+    };
     for (i, d) in dows.iter().enumerate() {
         let is_sun_hdr = i == 6;
         d2d.draw_text(
@@ -252,9 +289,9 @@ pub fn draw_calendar(
                 CursorKind::Pointer,
                 holiday.map(|h| {
                     if h.is_cuti {
-                        format!("Cuti Bersama: {}", h.name)
+                        format!("{}: {}", tr(is_id, "Collective Leave", "Cuti Bersama"), h.name)
                     } else {
-                        format!("Libur Nasional: {}", h.name)
+                        format!("{}: {}", tr(is_id, "National Holiday", "Libur Nasional"), h.name)
                     }
                 }),
                 input,
@@ -333,7 +370,11 @@ pub fn draw_calendar(
 
     // Right panel: selected date heading + optional national holiday pill + inline event creator + scrollable list
     let sel_iso = state.selected.format("%Y-%m-%d").to_string();
-    let heading = format_tanggal_id(state.selected);
+    let heading = if is_id {
+        format_tanggal_id(state.selected)
+    } else {
+        format_date_en_long(state.selected)
+    };
     let sel_is_sun = state.selected.weekday().num_days_from_monday() == 6;
     let sel_holiday = holiday_for(state.selected);
     d2d.draw_text(
@@ -358,14 +399,14 @@ pub fn draw_calendar(
                 Color::rgba(251, 191, 36, 0.14),
                 Color::rgba(251, 191, 36, 0.36),
                 Color::rgb(253, 224, 71),
-                "Cuti Bersama",
+                tr(is_id, "Collective Leave", "Cuti Bersama"),
             )
         } else {
             (
                 Color::rgba(248, 113, 113, 0.15),
                 Color::rgba(248, 113, 113, 0.38),
                 Color::rgb(252, 165, 165),
-                "Libur Nasional",
+                tr(is_id, "National Holiday", "Libur Nasional"),
             )
         };
         d2d.fill_rounded_rect(banner_r, 6.0, bg);
@@ -389,7 +430,7 @@ pub fn draw_calendar(
         hits,
         "cal_add_inp",
         add_r,
-        "Tambah event - mis. Makan 20:00",
+        tr(is_id, "Add event - e.g. Dinner 20:00", "Tambah event - mis. Makan 20:00"),
         false,
         None,
         input,
@@ -442,7 +483,7 @@ pub fn draw_calendar(
     );
     if day_events.is_empty() {
         d2d.draw_text(
-            "No events on this date",
+            tr(is_id, "No events on this date", "Tidak ada event pada tanggal ini"),
             list_r,
             &TextStyle::default()
                 .size(11.0)
@@ -520,7 +561,7 @@ pub fn draw_calendar(
                     format!("cal_join_{}", idx),
                     jr,
                     CursorKind::Pointer,
-                    Some(format!("Gabung via {}", lk.provider.label())),
+                    Some(format!("{} {}", tr(is_id, "Join via", "Gabung via"), lk.provider.label())),
                     input,
                 );
                 d2d.fill_rounded_rect(
@@ -564,7 +605,7 @@ pub fn draw_calendar(
                     10.5,
                     Color::white(0.55),
                     Color::rgba(239, 68, 68, 0.25),
-                    Some("Delete event"),
+                    Some(tr(is_id, "Delete event", "Hapus event")),
                     input,
                 )
             {

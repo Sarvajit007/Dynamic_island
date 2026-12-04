@@ -26,6 +26,9 @@ fn default_notch_size() -> String {
 fn default_time_format() -> String {
     "24h".to_string()
 }
+fn default_ui_language() -> String {
+    "en".to_string()
+}
 fn default_tts_voice() -> String {
     "auto".to_string()
 }
@@ -127,6 +130,8 @@ pub struct Settings {
     pub notch_size: String,
     #[serde(default = "default_time_format")]
     pub time_format: String,
+    #[serde(default = "default_ui_language")]
+    pub ui_language: String,
     #[serde(default)]
     pub hidden_views: Vec<String>,
     #[serde(default = "default_collapsed_right")]
@@ -224,6 +229,7 @@ impl Default for Settings {
             dock_size: default_dock_size(),
             notch_size: default_notch_size(),
             time_format: default_time_format(),
+            ui_language: default_ui_language(),
             hidden_views: Vec::new(),
             collapsed_right: default_collapsed_right(),
             catch_screenshots: true,
@@ -364,6 +370,11 @@ impl Settings {
         } else {
             self.time_format = "24h".to_string();
         }
+        if self.ui_language.trim().eq_ignore_ascii_case("id") {
+            self.ui_language = "id".to_string();
+        } else {
+            self.ui_language = "en".to_string();
+        }
         if self.shell_mode.trim().eq_ignore_ascii_case("island") {
             self.shell_mode = "island".to_string();
         } else {
@@ -387,6 +398,10 @@ impl Settings {
 
     pub fn is_24h(&self) -> bool {
         self.time_format != "12h"
+    }
+
+    pub fn is_id(&self) -> bool {
+        self.ui_language == "id"
     }
 
     pub fn is_island(&self) -> bool {
@@ -625,6 +640,14 @@ pub struct FocusLogEntry {
     pub minutes: i32,
 }
 
+pub fn tr<'a>(is_id: bool, en: &'a str, id: &'a str) -> &'a str {
+    if is_id {
+        id
+    } else {
+        en
+    }
+}
+
 pub fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -752,6 +775,14 @@ mod tests {
         assert_eq!(format_hhmm_str("12:00", false), "12:00 PM");
         assert_eq!(format_hhmm_str("21:45", true), "21:45");
         assert_eq!(format_hhmm_str("21:45", false), "9:45 PM");
+    }
+
+    #[test]
+    fn ui_language_defaults_to_en_and_accepts_id() {
+        assert_eq!(Settings::from_value(&json!({})).ui_language, "en");
+        assert!(!Settings::from_value(&json!({})).is_id());
+        assert!(Settings::from_value(&json!({ "uiLanguage": "id" })).is_id());
+        assert!(!Settings::from_value(&json!({ "uiLanguage": "fr" })).is_id());
     }
 
     #[test]

@@ -182,12 +182,15 @@ pub fn draw_settings(
         Color::white(0.06),
     );
 
+    let is_id = settings.is_id();
+    let tr_s = |en: &'static str, id: &'static str| crate::state::tr(is_id, en, id);
+
     let sections = [
         (SettingsSection::Notch, "notch", IconId::Monitor, "Notch"),
         (SettingsSection::Companion, "comp", IconId::Sparkles, "Companion"),
-        (SettingsSection::Voice, "voice", IconId::Mic, "Voice"),
-        (SettingsSection::Layout, "layout", IconId::Layers, "Layout"),
-        (SettingsSection::General, "gen", IconId::Sliders, "General"),
+        (SettingsSection::Voice, "voice", IconId::Mic, tr_s("Voice", "Suara")),
+        (SettingsSection::Layout, "layout", IconId::Layers, tr_s("Layout", "Tata Letak")),
+        (SettingsSection::General, "gen", IconId::Sliders, tr_s("General", "Umum")),
     ];
 
     let cur_sec_idx = sec_index(state.section);
@@ -287,9 +290,9 @@ pub fn draw_settings(
     let page_title = match state.section {
         SettingsSection::Notch => "Notch",
         SettingsSection::Companion => "Companion",
-        SettingsSection::Voice => "Voice",
-        SettingsSection::Layout => "Layout",
-        SettingsSection::General => "General",
+        SettingsSection::Voice => tr_s("Voice", "Suara"),
+        SettingsSection::Layout => tr_s("Layout", "Tata Letak"),
+        SettingsSection::General => tr_s("General", "Umum"),
     };
     d2d.draw_text(
         page_title,
@@ -304,15 +307,15 @@ pub fn draw_settings(
 
     match state.section {
         SettingsSection::Notch => {
-            y = group_label(d2d, inner.x, y, w, "Appearance & Clock");
-            draw_card_box(d2d, Rect::new(inner.x, y, w, 136.0));
+            y = group_label(d2d, inner.x, y, w, tr_s("Appearance & Clock", "Tampilan & Jam"));
+            draw_card_box(d2d, Rect::new(inner.x, y, w, 176.0));
             d2d.draw_text(
-                "Bar Shape",
+                tr_s("Bar Shape", "Bentuk Bar"),
                 Rect::new(inner.x + 12.0, y + 6.0, 190.0, 18.0),
                 &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
             );
             d2d.draw_text(
-                "Notch sticks to top · Floating Island + bottom tabs",
+                tr_s("Notch sticks to top · Floating Island + bottom tabs", "Notch menempel di atas · Floating Island + tab bawah"),
                 Rect::new(inner.x + 12.0, y + 25.0, (w - 186.0).max(120.0), 16.0),
                 &TextStyle::default().size(10.0).color(Color::white(0.48)).vcenter().ellipsis(),
             );
@@ -338,7 +341,7 @@ pub fn draw_settings(
                 Color::white(0.06),
             );
             d2d.draw_text(
-                "Notch Size",
+                tr_s("Notch Size", "Ukuran Notch"),
                 Rect::new(inner.x + 12.0, y, 130.0, 40.0),
                 &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
             );
@@ -347,7 +350,11 @@ pub fn draw_settings(
                 hits,
                 "set_notch_size",
                 Rect::new(inner.x + w - 208.0, y + 7.0, 196.0, 26.0),
-                &[("small", "Small"), ("default", "Normal"), ("large", "Large")],
+                &[
+                    ("small", tr_s("Small", "Kecil")),
+                    ("default", "Normal"),
+                    ("large", tr_s("Large", "Besar")),
+                ],
                 &settings.notch_size,
                 None,
                 input,
@@ -371,12 +378,12 @@ pub fn draw_settings(
                 Color::white(0.06),
             );
             d2d.draw_text(
-                "Clock Format",
+                tr_s("Clock Format", "Format Jam"),
                 Rect::new(inner.x + 12.0, y + 6.0, 190.0, 18.0),
                 &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
             );
             d2d.draw_text(
-                "24-Hour (21:30) · 12-Hour (9:30 PM)",
+                tr_s("24-Hour (21:30) · 12-Hour (9:30 PM)", "24 Jam (21:30) · 12 Jam (9:30 PM)"),
                 Rect::new(inner.x + 12.0, y + 25.0, (w - 196.0).max(120.0), 16.0),
                 &TextStyle::default().size(10.0).color(Color::white(0.48)).vcenter().ellipsis(),
             );
@@ -392,7 +399,33 @@ pub fn draw_settings(
             ) {
                 patch_str(store, ui, "timeFormat", &tf);
             }
-            y += 48.0 + 14.0;
+            y += 48.0;
+            d2d.draw_line(
+                inner.x + 12.0,
+                y,
+                inner.x + w - 12.0,
+                y,
+                1.0,
+                Color::white(0.06),
+            );
+            d2d.draw_text(
+                tr_s("Language", "Bahasa"),
+                Rect::new(inner.x + 12.0, y, 150.0, 40.0),
+                &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
+            );
+            if let Some(lang) = draw_segmented(
+                d2d,
+                hits,
+                "set_ui_lang",
+                Rect::new(inner.x + w - 184.0, y + 7.0, 172.0, 26.0),
+                &[("en", "English"), ("id", "Indonesia")],
+                &settings.ui_language,
+                None,
+                input,
+            ) {
+                patch_str(store, ui, "uiLanguage", &lang);
+            }
+            y += 40.0 + 14.0;
 
             y = group_label(d2d, inner.x, y, w, "Home cards");
 
@@ -1453,7 +1486,7 @@ pub fn draw_settings(
 
             d2d.draw_line(inner.x + 12.0, y, inner.x + w - 12.0, y, 1.0, Color::white(0.06));
             d2d.draw_text(
-                "Klik shortcut lalu tekan kombinasi baru • Esc: Batal",
+                tr_s("Click a shortcut then press new keys • Esc: Cancel", "Klik shortcut lalu tekan kombinasi baru • Esc: Batal"),
                 Rect::new(inner.x + 12.0, y, (w - 132.0).max(80.0), 38.0),
                 &TextStyle::default()
                     .size(10.5)

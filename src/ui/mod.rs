@@ -2544,6 +2544,7 @@ impl UiApp for NotchApp {
                         &mut self.hits,
                         tab_rect,
                         self.settings.is_24h(),
+                        self.settings.is_id(),
                         &self.calendar_events,
                         &self.reminders,
                         &mut self.cal_state,

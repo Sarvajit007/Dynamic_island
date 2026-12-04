@@ -330,7 +330,7 @@ pub fn popup_target_size(
             let right_pill_w = if live_math.is_some() {
                 68.0
             } else if let Some(ref sp) = live_spot {
-                let lbl = format!("↵ Buka {}", sp.label);
+                let lbl = format!("↵ Open {}", sp.label);
                 let pill_st = TextStyle::default().size(10.5).semibold().nowrap();
                 (d2d.measure_text(&lbl, 160.0, &pill_st).0 + 22.0).clamp(76.0, 168.0)
             } else {
@@ -546,7 +546,7 @@ pub fn draw_popup(
             };
 
             let spotlight_pill_info: Option<(String, f32)> = live_spotlight.as_ref().map(|sp| {
-                let lbl = format!("↵ Buka {}", sp.label);
+                let lbl = format!("↵ Open {}", sp.label);
                 let pill_st = TextStyle::default().size(10.5).semibold().nowrap();
                 let pw = (d2d.measure_text(&lbl, 160.0, &pill_st).0 + 20.0).clamp(76.0, 166.0);
                 (lbl, pw)
@@ -2665,7 +2665,7 @@ pub fn draw_popup(
                     hits,
                     "notif_call_open",
                     Rect::new(rx, by, 68.0, 24.0),
-                    "Buka",
+                    "Open",
                     true,
                     Some(Color::rgb(34, 197, 94)),
                     input,
@@ -2682,7 +2682,7 @@ pub fn draw_popup(
                     hits,
                     "notif_call_close",
                     Rect::new(rx, by, 60.0, 24.0),
-                    "Tutup",
+                    "Close",
                     false,
                     None,
                     input,
@@ -2716,7 +2716,7 @@ pub fn draw_popup(
                     None,
                     input,
                 ) {
-                    if primary_lbl == "Balas" && !payload.inputs.is_empty() {
+                    if primary_lbl == "Reply" && !payload.inputs.is_empty() {
                         *replying = true;
                         state.notif_reply_input.clear();
                         hits.focused_input = Some("input:notif_reply_inp".to_string());
@@ -2804,7 +2804,7 @@ pub fn draw_popup(
                 "meet_join_btn",
                 join_r,
                 CursorKind::Pointer,
-                Some(format!("Gabung via {}", link.provider.label())),
+                Some(format!("Join via {}", link.provider.label())),
                 input,
             );
             d2d.fill_rounded_rect(

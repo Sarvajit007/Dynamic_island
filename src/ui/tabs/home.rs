@@ -1,7 +1,7 @@
 use crate::backend::{smtc, store::StoreManager, system};
 use crate::events::{AiLimitItem, BatteryState, LiveUsage, SmtcSessionInfo, UiSender};
 use crate::logic::lyrics::LyricsState;
-use crate::state::{now_unix_ms, CalendarEvent, FocusLogEntry, ReminderItem, Settings, TodoItem};
+use crate::state::{now_unix_ms, tr, CalendarEvent, FocusLogEntry, ReminderItem, Settings, TodoItem};
 use crate::ui::companion::{CompanionMood, CompanionRenderer, CompanionState};
 use crate::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
 use crate::ui::icons::IconId;
@@ -15,15 +15,31 @@ use chrono::{Datelike, Duration as ChronoDur, Local, NaiveDate, TimeZone, Timeli
 use serde_json::{Map, Value};
 use std::f32::consts::PI;
 
-pub fn indonesian_greeting(hour: u32) -> &'static str {
-    match hour {
-        5..=11 => "Good morning",
-        12..=17 => "Good afternoon",
-        _ => "Good evening",
+pub fn greeting_localized(hour: u32, is_id: bool) -> &'static str {
+    if is_id {
+        match hour {
+            5..=10 => "Selamat pagi",
+            11..=14 => "Selamat siang",
+            15..=17 => "Selamat sore",
+            _ => "Selamat malam",
+        }
+    } else {
+        match hour {
+            5..=11 => "Good morning",
+            12..=17 => "Good afternoon",
+            _ => "Good evening",
+        }
     }
 }
 
-fn format_date_en(date: NaiveDate) -> String {
+pub fn indonesian_greeting(hour: u32) -> &'static str {
+    greeting_localized(hour, false)
+}
+
+fn format_date_localized(date: NaiveDate, is_id: bool) -> String {
+    if is_id {
+        return crate::logic::ask::format_tanggal_id(date);
+    }
     let months = [
         "January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December",
@@ -295,7 +311,7 @@ pub fn draw_glance(
                 }
             }
             HomeCardKind::Tasks(_) => {
-                draw_tasks_preview_card(d2d, hits, rect, accent, todos, store, ui, input, &mut act);
+                draw_tasks_preview_card(d2d, hits, rect, accent, settings.is_id(), todos, store, ui, input, &mut act);
             }
             HomeCardKind::Status(_) => {
                 draw_status_card(d2d, hits, rect, live_usage, battery, particles, input);
@@ -314,7 +330,7 @@ pub fn draw_glance(
                 );
             }
             HomeCardKind::FallbackClock(_) => {
-                draw_fallback_clock_card(d2d, hits, rect, settings.is_24h(), input, &mut act);
+                draw_fallback_clock_card(d2d, hits, rect, settings.is_24h(), settings.is_id(), input, &mut act);
             }
         }
         x += cw + 10.0;
@@ -353,36 +369,40 @@ fn format_short_date_id(date: NaiveDate) -> String {
     format!("{}, {} {}, {}", dow, short_m[mi], date.day(), date.year())
 }
 
-fn format_event_compact_day(ev: &CalendarEvent) -> String {
+fn format_event_compact_day(ev: &CalendarEvent, is_id: bool) -> String {
     let today = Local::now().date_naive();
     if let Ok(d) = NaiveDate::parse_from_str(&ev.date, "%Y-%m-%d") {
         if d == today {
-            return "Today".to_string();
+            return tr(is_id, "Today", "Hari ini").to_string();
         }
         if d == today + ChronoDur::days(1) {
-            return "Tomorrow".to_string();
+            return tr(is_id, "Tomorrow", "Besok").to_string();
         }
-        let short_m = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ];
+        let short_m = if is_id {
+            ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"]
+        } else {
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        };
         let mi = (d.month().saturating_sub(1) as usize).min(11);
         return format!("{} {}", short_m[mi], d.day());
     }
     ev.date.clone()
 }
 
-fn format_event_day_rel(ev: &CalendarEvent) -> String {
+fn format_event_day_rel(ev: &CalendarEvent, is_id: bool) -> String {
     let today = Local::now().date_naive();
     if let Ok(d) = NaiveDate::parse_from_str(&ev.date, "%Y-%m-%d") {
-        let short_m = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ];
+        let short_m = if is_id {
+            ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des"]
+        } else {
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        };
         let mi = (d.month().saturating_sub(1) as usize).min(11);
         if d == today {
-            return format!("Today · {} {}", short_m[mi], d.day());
+            return format!("{} · {} {}", tr(is_id, "Today", "Hari ini"), short_m[mi], d.day());
         }
         if d == today + ChronoDur::days(1) {
-            return format!("Tomorrow · {} {}", short_m[mi], d.day());
+            return format!("{} · {} {}", tr(is_id, "Tomorrow", "Besok"), short_m[mi], d.day());
         }
         return format_short_date_id(d);
     }
@@ -698,7 +718,7 @@ fn draw_companion_card(
             );
             let rel_w = if meeting.is_some() { (rw - 48.0).max(40.0) } else { rw };
             d2d.draw_text(
-                &format_event_day_rel(ev),
+                &format_event_day_rel(ev, settings.is_id()),
                 Rect::new(rx, rect.y + 94.0, rel_w, 16.0),
                 &TextStyle::default().size(10.5).color(Color::white(0.55)).ellipsis(),
             );
@@ -751,7 +771,7 @@ fn draw_companion_card(
                 1.0,
             );
             d2d.draw_text(
-                "No upcoming\nevents",
+                tr(settings.is_id(), "No upcoming\nevents", "Tidak ada jadwal\nmendatang"),
                 Rect::new(rx + 22.0, rect.y + 41.0, rw - 22.0, 36.0),
                 &TextStyle::default()
                     .size(11.5)
@@ -766,7 +786,7 @@ fn draw_companion_card(
         // Default "time" mode: Greeting + animated 24h/12h clock + Indonesian date + optional Upcoming calendar event
         let now = Local::now();
         let hr24 = now.hour();
-        let greet = indonesian_greeting(hr24);
+        let greet = greeting_localized(hr24, settings.is_id());
         d2d.draw_text(
             greet,
             Rect::new(rx, rect.y + 15.0, rw, 16.0),
@@ -869,7 +889,7 @@ fn draw_companion_card(
             );
         }
 
-        let date_full = format_date_en(now.date_naive());
+        let date_full = format_date_localized(now.date_naive(), settings.is_id());
         let date_st = TextStyle::default().size(10.5).medium().color(Color::white(0.50)).ellipsis();
         let (dw, _) = d2d.measure_text(&date_full, 300.0, &date_st);
         let date_s = if dw <= rw {
@@ -891,7 +911,7 @@ fn draw_companion_card(
             d2d.fill_circle(up_r.x + 3.0, up_r.center_y(), 2.5, Color::rgb(251, 191, 36));
             let ev_time = crate::state::format_hhmm_str(&ev.time, is_24h);
             d2d.draw_text(
-                &format!("{} {} · {}", format_event_compact_day(ev), ev_time, ev.title),
+                &format!("{} {} · {}", format_event_compact_day(ev, settings.is_id()), ev_time, ev.title),
                 Rect::new(up_r.x + 10.0, up_r.y, (up_r.w - 10.0).max(20.0), up_r.h),
                 &TextStyle::default()
                     .size(10.5)
@@ -1113,6 +1133,7 @@ fn draw_tasks_preview_card(
     hits: &mut HitRegistry,
     rect: Rect,
     accent: Color,
+    is_id: bool,
     todos: &[TodoItem],
     store: &StoreManager,
     ui: &UiSender,
@@ -1125,7 +1146,7 @@ fn draw_tasks_preview_card(
     let open_items: Vec<(usize, &TodoItem)> =
         todos.iter().enumerate().filter(|(_, t)| !t.done).collect();
     d2d.draw_text(
-        &format!("Tasks ({})", open_items.len()),
+        &format!("{} ({})", tr(is_id, "Tasks", "Tugas"), open_items.len()),
         Rect::new(rect.x + 14.0, rect.y + 12.0, 120.0, 18.0),
         &TextStyle::default().size(11.5).semibold().color(Color::white(0.86)),
     );
@@ -1138,7 +1159,7 @@ fn draw_tasks_preview_card(
         12.5,
         Color::white(0.70),
         Color::white(0.10),
-        Some("Kelola Tasks"),
+        Some(tr(is_id, "Manage Tasks", "Kelola Tugas")),
         input,
     ) {
         act.switch_tab = Some(ActiveTab::Desk);
@@ -1146,7 +1167,7 @@ fn draw_tasks_preview_card(
 
     if open_items.is_empty() {
         d2d.draw_text(
-            "All tasks completed.\nClick + to add.",
+            tr(is_id, "All tasks completed.\nClick + to add.", "Semua tugas selesai.\nKlik + untuk tambah."),
             Rect::new(rect.x + 14.0, rect.y + 44.0, rect.w - 28.0, 50.0),
             &TextStyle::default().size(11.0).color(Color::white(0.38)),
         );
@@ -1405,6 +1426,7 @@ fn draw_fallback_clock_card(
     hits: &mut HitRegistry,
     rect: Rect,
     is_24h: bool,
+    is_id: bool,
     input: &UiInput,
     act: &mut HomeAction,
 ) {
@@ -1426,7 +1448,7 @@ fn draw_fallback_clock_card(
             .vcenter()
             .nowrap(),
     );
-    let d = format_date_en(now.date_naive());
+    let d = format_date_localized(now.date_naive(), is_id);
     d2d.draw_text(
         &d,
         Rect::new(rect.x + 12.0, rect.y + 76.0, rect.w - 24.0, 18.0),
@@ -2364,7 +2386,7 @@ pub fn draw_desk(
         hits,
         "desk_add_todo",
         Rect::new(inp_row.x + 20.0, inp_row.y, (tw - 46.0).max(60.0), inp_row.h),
-        "What needs doing",
+        tr(settings.is_id(), "What needs doing", "Apa yang perlu dikerjakan"),
         false,
         Some(
             TextStyle::default()
