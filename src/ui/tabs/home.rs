@@ -1,6 +1,5 @@
 use crate::backend::{smtc, store::StoreManager, system};
 use crate::events::{AiLimitItem, BatteryState, LiveUsage, SmtcSessionInfo, UiSender};
-use crate::logic::ask::format_tanggal_id;
 use crate::logic::lyrics::LyricsState;
 use crate::state::{now_unix_ms, CalendarEvent, FocusLogEntry, ReminderItem, Settings, TodoItem};
 use crate::ui::companion::{CompanionMood, CompanionRenderer, CompanionState};
@@ -18,11 +17,28 @@ use std::f32::consts::PI;
 
 pub fn indonesian_greeting(hour: u32) -> &'static str {
     match hour {
-        5..=10 => "Selamat pagi",
-        11..=14 => "Selamat siang",
-        15..=17 => "Selamat sore",
-        _ => "Selamat malam",
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        _ => "Good evening",
     }
+}
+
+fn format_date_en(date: NaiveDate) -> String {
+    let months = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ];
+    let mi = (date.month().saturating_sub(1) as usize).min(11);
+    let dow = match date.weekday() {
+        Weekday::Mon => "Monday",
+        Weekday::Tue => "Tuesday",
+        Weekday::Wed => "Wednesday",
+        Weekday::Thu => "Thursday",
+        Weekday::Fri => "Friday",
+        Weekday::Sat => "Saturday",
+        Weekday::Sun => "Sunday",
+    };
+    format!("{}, {} {} {}", dow, months[mi], date.day(), date.year())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,6 +110,7 @@ pub struct HomeAction {
     pub adjust_focus_minutes: i32,
     pub set_focus_seconds: Option<u32>,
     pub woke_companion: bool,
+    pub refresh_ai_usage: bool,
 }
 
 enum HomeCardKind {
@@ -139,7 +156,7 @@ fn build_glance_cards(
     if settings.show_ai_usage {
         let visible_cnt = ai_limits
             .iter()
-            .filter(|l| !settings.hidden_limits.iter().any(|h| h == &l.id))
+            .filter(|l| l.installed && !settings.hidden_limits.iter().any(|h| h == &l.id))
             .count()
             .clamp(1, 4);
         others.push(HomeCardKind::AiUsage(24.0 + visible_cnt as f32 * 72.0));
@@ -321,35 +338,35 @@ fn nearest_upcoming<'a>(events: &'a [CalendarEvent], now_ms: i64) -> Option<&'a 
 
 fn format_short_date_id(date: NaiveDate) -> String {
     let short_m = [
-        "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let mi = (date.month().saturating_sub(1) as usize).min(11);
     let dow = match date.weekday() {
-        Weekday::Mon => "Senin",
-        Weekday::Tue => "Selasa",
-        Weekday::Wed => "Rabu",
-        Weekday::Thu => "Kamis",
-        Weekday::Fri => "Jumat",
-        Weekday::Sat => "Sabtu",
-        Weekday::Sun => "Minggu",
+        Weekday::Mon => "Mon",
+        Weekday::Tue => "Tue",
+        Weekday::Wed => "Wed",
+        Weekday::Thu => "Thu",
+        Weekday::Fri => "Fri",
+        Weekday::Sat => "Sat",
+        Weekday::Sun => "Sun",
     };
-    format!("{}, {} {} {}", dow, date.day(), short_m[mi], date.year())
+    format!("{}, {} {}, {}", dow, short_m[mi], date.day(), date.year())
 }
 
 fn format_event_compact_day(ev: &CalendarEvent) -> String {
     let today = Local::now().date_naive();
     if let Ok(d) = NaiveDate::parse_from_str(&ev.date, "%Y-%m-%d") {
         if d == today {
-            return "Hari ini".to_string();
+            return "Today".to_string();
         }
         if d == today + ChronoDur::days(1) {
-            return "Besok".to_string();
+            return "Tomorrow".to_string();
         }
         let short_m = [
-            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
         let mi = (d.month().saturating_sub(1) as usize).min(11);
-        return format!("{} {}", d.day(), short_m[mi]);
+        return format!("{} {}", short_m[mi], d.day());
     }
     ev.date.clone()
 }
@@ -358,14 +375,14 @@ fn format_event_day_rel(ev: &CalendarEvent) -> String {
     let today = Local::now().date_naive();
     if let Ok(d) = NaiveDate::parse_from_str(&ev.date, "%Y-%m-%d") {
         let short_m = [
-            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
         let mi = (d.month().saturating_sub(1) as usize).min(11);
         if d == today {
-            return format!("Hari ini · {} {}", d.day(), short_m[mi]);
+            return format!("Today · {} {}", short_m[mi], d.day());
         }
         if d == today + ChronoDur::days(1) {
-            return format!("Besok · {} {}", d.day(), short_m[mi]);
+            return format!("Tomorrow · {} {}", short_m[mi], d.day());
         }
         return format_short_date_id(d);
     }
@@ -471,7 +488,7 @@ fn draw_companion_card(
     let rw = (rect.right() - rx - 10.0).max(60.0);
 
     // Mode switcher dots top-right: Clock, Focus, Upcoming Calendar
-    let modes = [("time", "Jam"), ("focus", "Fokus"), ("calendar", "Jadwal Terdekat")];
+    let modes = [("time", "Clock"), ("focus", "Focus"), ("calendar", "Upcoming")];
     let mut mx = rect.right() - 14.0;
     for (m_key, m_tip) in modes.iter().rev() {
         mx -= 14.0;
@@ -510,7 +527,7 @@ fn draw_companion_card(
             "home_focus_pill",
             f_pill,
             CursorKind::Pointer,
-            Some("Buka tab Focus".to_string()),
+            Some("Open Focus tab".to_string()),
             input,
         );
         d2d.fill_rounded_rect(
@@ -539,7 +556,7 @@ fn draw_companion_card(
             "home_focus_time_open",
             t_r,
             CursorKind::Pointer,
-            Some("Buka tab Focus".to_string()),
+            Some("Open Focus tab".to_string()),
             input,
         );
         d2d.draw_text(
@@ -618,7 +635,7 @@ fn draw_companion_card(
                 11.5,
                 Color::white(0.55),
                 Color::white(0.14),
-                Some("Atur durasi"),
+                Some("Set duration"),
                 input,
             ) {
                 act.switch_tab = Some(ActiveTab::Desk);
@@ -630,7 +647,7 @@ fn draw_companion_card(
             "home_comp_upcoming_open",
             up_zone,
             CursorKind::Pointer,
-            Some("Buka Calendar".to_string()),
+            Some("Open Calendar".to_string()),
             input,
         );
         d2d.draw_text(
@@ -734,7 +751,7 @@ fn draw_companion_card(
                 1.0,
             );
             d2d.draw_text(
-                "Belum ada jadwal\nterdekat",
+                "No upcoming\nevents",
                 Rect::new(rx + 22.0, rect.y + 41.0, rw - 22.0, 36.0),
                 &TextStyle::default()
                     .size(11.5)
@@ -852,7 +869,7 @@ fn draw_companion_card(
             );
         }
 
-        let date_full = format_tanggal_id(now.date_naive());
+        let date_full = format_date_en(now.date_naive());
         let date_st = TextStyle::default().size(10.5).medium().color(Color::white(0.50)).ellipsis();
         let (dw, _) = d2d.measure_text(&date_full, 300.0, &date_st);
         let date_s = if dw <= rw {
@@ -868,7 +885,7 @@ fn draw_companion_card(
                 "home_comp_cal_line",
                 up_r,
                 CursorKind::Pointer,
-                Some("Buka Calendar".to_string()),
+                Some("Open Calendar".to_string()),
                 input,
             );
             d2d.fill_circle(up_r.x + 3.0, up_r.center_y(), 2.5, Color::rgb(251, 191, 36));
@@ -927,7 +944,7 @@ fn draw_music_card(
         "home_art",
         art_r,
         CursorKind::Pointer,
-        Some("Buka pemutar lirik".to_string()),
+        Some("Open lyrics player".to_string()),
         input,
     );
     if let Some(thumb) = m.thumbnail_bytes.as_deref().filter(|b| !b.is_empty()) {
@@ -1036,7 +1053,7 @@ fn draw_music_card(
         14.0,
         Color::white(0.82),
         Color::white(0.10),
-        Some("Sebelumnya"),
+        Some("Previous"),
         input,
     ) {
         smtc::media_key_and_refresh(rt, ui, "prev", &m.source_app_id, &m.title);
@@ -1072,7 +1089,7 @@ fn draw_music_card(
         14.0,
         Color::white(0.82),
         Color::white(0.10),
-        Some("Berikutnya"),
+        Some("Next"),
         input,
     ) {
         smtc::media_key_and_refresh(rt, ui, "next", &m.source_app_id, &m.title);
@@ -1082,7 +1099,7 @@ fn draw_music_card(
         hits,
         "home_lyrics_open",
         Rect::new(rect.right() - 64.0, ty + 2.0, 50.0, 22.0),
-        "Lirik",
+        "Lyrics",
         false,
         None,
         input,
@@ -1129,7 +1146,7 @@ fn draw_tasks_preview_card(
 
     if open_items.is_empty() {
         d2d.draw_text(
-            "Semua task selesai.\nKlik + untuk tambah.",
+            "All tasks completed.\nClick + to add.",
             Rect::new(rect.x + 14.0, rect.y + 44.0, rect.w - 28.0, 50.0),
             &TextStyle::default().size(11.0).color(Color::white(0.38)),
         );
@@ -1253,32 +1270,48 @@ fn draw_ai_usage_card(
     input: &UiInput,
     act: &mut HomeAction,
 ) {
-    let ch = hits.register("card_ai", rect, CursorKind::Pointer, None, input);
-    draw_frost_card(d2d, rect, ch.hovered, None);
-    if ch.clicked {
-        act.switch_tab = Some(ActiveTab::Conversation);
-    }
-
     let visible: Vec<&AiLimitItem> = ai_limits
         .iter()
-        .filter(|l| !settings.hidden_limits.iter().any(|h| h == &l.id))
+        .filter(|l| l.installed && !settings.hidden_limits.iter().any(|h| h == &l.id))
         .take(4)
         .collect();
 
+    let tooltip = if visible.is_empty() {
+        "No local AI CLI detected (Claude / Codex / AGY)\nClick to open Settings".to_string()
+    } else {
+        let summary = visible
+            .iter()
+            .map(|item| format!("{}: {}", item.label, item.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("{}\nClick: refresh • Right-click: settings", summary)
+    };
+
+    let ch = hits.register("card_ai", rect, CursorKind::Pointer, Some(tooltip), input);
+    draw_frost_card(d2d, rect, ch.hovered, None);
+    if ch.right_clicked {
+        act.switch_tab = Some(ActiveTab::Settings);
+    } else if ch.clicked {
+        if visible.is_empty() {
+            act.switch_tab = Some(ActiveTab::Settings);
+        } else {
+            act.refresh_ai_usage = true;
+        }
+    }
+
     if visible.is_empty() {
         let ring_r = Rect::new(rect.center_x() - 25.0, rect.y + 22.0, 50.0, 50.0);
-        let ready = !settings.dn_router_base_url.is_empty();
         particles.draw_quota_ring(
             d2d,
             "ai_ring_default",
             ring_r,
-            if ready { 0.85 } else { 0.25 },
+            0.0,
             false,
             accent_rgb,
             1,
         );
         d2d.draw_text(
-            "9router AI",
+            "AI CLI",
             Rect::new(rect.x + 8.0, ring_r.bottom() + 8.0, rect.w - 16.0, 16.0),
             &TextStyle::default()
                 .size(10.5)
@@ -1287,20 +1320,11 @@ fn draw_ai_usage_card(
                 .center()
                 .ellipsis(),
         );
-        let mod_name = if !settings.dn_router_model.is_empty() {
-            settings
-                .dn_router_model
-                .rsplit('/')
-                .next()
-                .unwrap_or(&settings.dn_router_model)
-        } else {
-            "Claude Haiku"
-        };
         d2d.draw_text(
-            mod_name,
+            "Not detected",
             Rect::new(rect.x + 8.0, ring_r.bottom() + 24.0, rect.w - 16.0, 14.0),
             &TextStyle::default()
-                .size(9.5)
+                .size(9.0)
                 .color(Color::white(0.45))
                 .center()
                 .ellipsis(),
@@ -1312,23 +1336,38 @@ fn draw_ai_usage_card(
     for item in visible {
         let cell = Rect::new(x, rect.y + 12.0, 68.0, rect.h - 24.0);
         let ring_r = Rect::new(cell.center_x() - 24.0, cell.y + 6.0, 48.0, 48.0);
-        let used = (item.used_pct / 100.0).clamp(0.0, 1.0);
+        let fill = item.ring_fill.clamp(0.0, 1.0);
         let warn = item.used_pct >= 80.0;
-        let gen = (item.used_pct * 10.0) as u64 + if warn { 10000 } else { 0 };
+        let prov_rgb = match item.provider.as_str() {
+            "claude" => [245, 158, 11],
+            "codex" => [16, 185, 129],
+            "gemini" | "agy_5h" => [56, 189, 248],
+            "agy_weekly" => [129, 140, 248],
+            _ => accent_rgb,
+        };
+        let gen = (fill * 100.0).round() as u64
+            + (item.used_pct * 10.0) as u64
+            + if warn { 10000 } else { 0 }
+            + (prov_rgb[0] as u64 * 7);
         particles.draw_quota_ring(
             d2d,
             &format!("ai_ring_{}", item.id),
             ring_r,
-            used,
+            fill,
             warn,
-            accent_rgb,
+            prov_rgb,
             gen,
         );
+        let center_lbl = if item.center_text.is_empty() {
+            format!("{:.0}%", item.used_pct)
+        } else {
+            item.center_text.clone()
+        };
         d2d.draw_text(
-            &format!("{:.0}%", item.used_pct),
+            &center_lbl,
             ring_r,
             &TextStyle::default()
-                .size(10.5)
+                .size(if center_lbl.len() >= 4 { 9.5 } else { 10.5 })
                 .bold()
                 .color(Color::white(0.92))
                 .center()
@@ -1387,7 +1426,7 @@ fn draw_fallback_clock_card(
             .vcenter()
             .nowrap(),
     );
-    let d = format_tanggal_id(now.date_naive());
+    let d = format_date_en(now.date_naive());
     d2d.draw_text(
         &d,
         Rect::new(rect.x + 12.0, rect.y + 76.0, rect.w - 24.0, 18.0),
@@ -1523,7 +1562,46 @@ fn draw_white_pill_btn(
     enabled && h.clicked
 }
 
-/// Focus & Tasks full tab (`720 x 188`) matching DeskNotch Photos 2–7.
+/// Adaptive width for the Focus & Tasks tab (`min 488..720` when compact, expands cleanly for
+/// longer to-dos or when the Focus / Reminder drawer is open).
+pub fn target_desk_size(
+    d2d: &mut D2dEngine,
+    todos: &[TodoItem],
+    state: &HomeTabState,
+) -> (f32, f32) {
+    let drawer_open = match state.desk_mode {
+        DeskCardMode::Focus => state.focus_drawer_open,
+        DeskCardMode::Reminder => state.rem_drawer_open,
+    };
+    let text_style = TextStyle::default().size(12.5).nowrap();
+    let mut max_text_w = 0.0f32;
+    for t in todos.iter().filter(|t| !t.done) {
+        let (w, _) = d2d.measure_text(&t.label, 440.0, &text_style);
+        if w > max_text_w {
+            max_text_w = w;
+        }
+    }
+    let typing = state.todo_input.text.trim();
+    if !typing.is_empty() {
+        let (w, _) = d2d.measure_text(typing, 440.0, &text_style);
+        if w > max_text_w {
+            max_text_w = w;
+        }
+    }
+    let needed_tw = max_text_w + 52.0;
+    let total_w = if drawer_open {
+        let left_w = 464.0;
+        let tw = needed_tw.clamp(208.0, 260.0);
+        (14.0 + left_w + 18.0 + tw + 16.0).clamp(720.0, 772.0)
+    } else {
+        let left_w = 244.0;
+        let tw = needed_tw.clamp(196.0, 428.0);
+        14.0 + left_w + 18.0 + tw + 16.0
+    };
+    (total_w, 188.0)
+}
+
+/// Focus & Tasks full tab (`488..772 x 188`) matching DeskNotch Photos 2–7.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_desk(
     d2d: &mut D2dEngine,
@@ -1676,7 +1754,7 @@ pub fn draw_desk(
                 "desk_focus_time_click",
                 time_r,
                 CursorKind::Pointer,
-                Some("Atur durasi fokus".to_string()),
+                Some("Set focus duration".to_string()),
                 input,
             );
             d2d.draw_text(&t_str, time_r, &t_style);
@@ -1897,7 +1975,7 @@ pub fn draw_desk(
                     "desk_rem_open_drawer",
                     sum_r,
                     CursorKind::Pointer,
-                    Some("Atur pengingat".to_string()),
+                    Some("Set reminder".to_string()),
                     input,
                 );
                 if let Some(first) = sorted_rems.first() {
@@ -1997,7 +2075,7 @@ pub fn draw_desk(
                     11.0,
                     Color::white(0.55),
                     Color::white(0.08),
-                    Some("Tutup panel reminder"),
+                    Some("Close reminder panel"),
                     input,
                 ) {
                     state.rem_drawer_open = false;
@@ -2067,7 +2145,7 @@ pub fn draw_desk(
                                     10.0,
                                     Color::white(0.55),
                                     Color::white(0.10),
-                                    Some("Hapus reminder"),
+                                    Some("Delete reminder"),
                                     input,
                                 )
                             {
@@ -2164,7 +2242,7 @@ pub fn draw_desk(
                         Color::white(0.60)
                     },
                     Color::white(0.12),
-                    Some("Pilih jam"),
+                    Some("Pick time"),
                     input,
                 ) {
                     state.time_picker_open = !state.time_picker_open;
@@ -2538,19 +2616,16 @@ mod tests {
     #[test]
     fn indonesian_greeting_covers_all_24_hours() {
         for h in 0..5 {
-            assert_eq!(indonesian_greeting(h), "Selamat malam", "hour {}", h);
+            assert_eq!(indonesian_greeting(h), "Good evening", "hour {}", h);
         }
-        for h in 5..11 {
-            assert_eq!(indonesian_greeting(h), "Selamat pagi", "hour {}", h);
+        for h in 5..12 {
+            assert_eq!(indonesian_greeting(h), "Good morning", "hour {}", h);
         }
-        for h in 11..15 {
-            assert_eq!(indonesian_greeting(h), "Selamat siang", "hour {}", h);
-        }
-        for h in 15..18 {
-            assert_eq!(indonesian_greeting(h), "Selamat sore", "hour {}", h);
+        for h in 12..18 {
+            assert_eq!(indonesian_greeting(h), "Good afternoon", "hour {}", h);
         }
         for h in 18..24 {
-            assert_eq!(indonesian_greeting(h), "Selamat malam", "hour {}", h);
+            assert_eq!(indonesian_greeting(h), "Good evening", "hour {}", h);
         }
     }
 }

@@ -181,6 +181,9 @@ pub struct FilesTabState {
     pub icon_rasters: HashMap<String, Vec<u8>>,
     pub copy_flash_idx: Option<usize>,
     pub copy_flash_until_ms: u64,
+    pub drag_candidate: Option<(String, f32, f32)>,
+    pub suppress_click_path: Option<String>,
+    pub pending_drag_out: Option<String>,
 }
 
 impl Default for FilesTabState {
@@ -198,6 +201,9 @@ impl Default for FilesTabState {
             icon_rasters: HashMap::new(),
             copy_flash_idx: None,
             copy_flash_until_ms: 0,
+            drag_candidate: None,
+            suppress_click_path: None,
+            pending_drag_out: None,
         }
     }
 }
@@ -267,10 +273,10 @@ pub fn draw_files(
     if state.sub == FilesSubTab::Clipboard {
         // Filter buttons: All, Text, Link, Image
         let filters = [
-            (ClipTypeFilter::All, "all", IconId::Layers, "Semua"),
-            (ClipTypeFilter::Text, "txt", IconId::TypeText, "Teks"),
+            (ClipTypeFilter::All, "all", IconId::Layers, "All"),
+            (ClipTypeFilter::Text, "txt", IconId::TypeText, "Text"),
             (ClipTypeFilter::Link, "lnk", IconId::Link, "Link"),
-            (ClipTypeFilter::Image, "img", IconId::Image, "Gambar"),
+            (ClipTypeFilter::Image, "img", IconId::Image, "Image"),
         ];
         let mut fx = hdr.x + 146.0;
         for (f, k, icon, tip) in filters {
@@ -310,9 +316,9 @@ pub fn draw_files(
         Color::white(0.55),
         Color::rgba(239, 68, 68, 0.22),
         Some(if state.sub == FilesSubTab::Clipboard {
-            "Hapus semua kecuali yang dipin"
+            "Clear all except pinned"
         } else {
-            "Kosongkan shelf file"
+            "Clear file shelf"
         }),
         input,
     ) {
@@ -380,7 +386,7 @@ pub fn draw_files(
                 hits,
                 "files_search_inp",
                 cap_r,
-                "Cari nama...",
+                "Search by name...",
                 false,
                 Some(
                     TextStyle::default()
@@ -438,7 +444,7 @@ pub fn draw_files(
                 10.5,
                 Color::white(0.55),
                 Color::white(0.10),
-                Some("Tutup pencarian"),
+                Some("Close search"),
                 input,
             ) {
                 state.search_input.text.clear();
@@ -466,9 +472,9 @@ pub fn draw_files(
         Color::white(0.55),
         Color::white(0.09),
         Some(if state.sub == FilesSubTab::Clipboard {
-            "Cari di clipboard"
+            "Search clipboard"
         } else {
-            "Cari file"
+            "Search files"
         }),
         input,
     ) {
@@ -482,7 +488,7 @@ pub fn draw_files(
         d2d.fill_rounded_rect(strip, 16.0, accent.with_alpha(0.14));
         d2d.stroke_rounded_rect(strip, 16.0, 1.5, accent.with_alpha(0.75));
         d2d.draw_text(
-            "Lepas file di sini untuk disimpan ke SelaBar Shelf",
+            "Drop files here to save to SelaBar Shelf",
             strip,
             &TextStyle::default()
                 .size(12.5)
@@ -549,7 +555,7 @@ fn draw_clipboard_cards(
 
     if items.is_empty() {
         d2d.draw_text(
-            "Riwayat clipboard kosong.\nSalin teks, link, atau gambar.",
+            "Clipboard history is empty.\nCopy text, links, or images.",
             strip,
             &TextStyle::default()
                 .size(11.5)
@@ -584,7 +590,7 @@ fn draw_clipboard_cards(
                 format!("clip_card_{}", orig_idx),
                 card,
                 CursorKind::Pointer,
-                Some("Klik untuk salin ulang".to_string()),
+                Some("Click to copy again".to_string()),
                 input,
             );
 
@@ -676,7 +682,7 @@ fn draw_clipboard_cards(
                     Color::rgba(52, 211, 153, 0.92),
                 );
                 d2d.draw_text(
-                    "Disalin",
+                    "Copied",
                     Rect::new(card.x + 20.0, card.bottom() - 22.0, card.w - 40.0, 16.0),
                     &TextStyle::default()
                         .size(9.5)
@@ -716,7 +722,7 @@ fn draw_clipboard_cards(
                         Color::white(0.60)
                     },
                     Color::black(0.55),
-                    Some(if is_pinned { "Lepas pin" } else { "Pin item" }),
+                    Some(if is_pinned { "Unpin" } else { "Pin item" }),
                     input,
                 );
                 draw_icon_btn(
@@ -728,7 +734,7 @@ fn draw_clipboard_cards(
                     10.5,
                     Color::white(0.65),
                     Color::rgba(239, 68, 68, 0.70),
-                    Some("Hapus"),
+                    Some("Delete"),
                     input,
                 );
             }
@@ -801,9 +807,9 @@ fn draw_file_cards(
 
     if paths.is_empty() {
         let msg = if !q.is_empty() {
-            "Tidak ada file yang cocok dengan pencarian."
+            "No files match your search."
         } else {
-            "Seret file ke notch untuk disimpan di sini, atau klik ikon Cari."
+            "Drag files onto the notch to store here, or click Search."
         };
         d2d.draw_text(
             msg,
@@ -822,6 +828,10 @@ fn draw_file_cards(
     let total_w = paths.len() as f32 * (cw + gap) - gap;
     state.scroll.update_bounds(strip.w, total_w, input);
     state.scroll.handle_wheel(strip, true, input);
+
+    if !input.left_down {
+        state.drag_candidate = None;
+    }
 
     d2d.push_clip_rect(strip);
     let mut x = strip.x - state.scroll.offset;
@@ -858,7 +868,10 @@ fn draw_file_cards(
                 format!("file_card_{}", idx),
                 card,
                 CursorKind::Pointer,
-                Some(format!("{}\nKlik: buka • Klik kanan: tunjukkan di Explorer", path)),
+                Some(format!(
+                    "{}\nDrag out: attach/upload • Click: open • Right-click: Explorer",
+                    path
+                )),
                 input,
             );
 
@@ -941,7 +954,7 @@ fn draw_file_cards(
                         Color::white(0.60)
                     },
                     Color::black(0.55),
-                    Some(if *is_pinned { "Lepas pin" } else { "Pin item" }),
+                    Some(if *is_pinned { "Unpin" } else { "Pin item" }),
                     input,
                 );
                 draw_icon_btn(
@@ -953,7 +966,7 @@ fn draw_file_cards(
                     10.5,
                     Color::white(0.65),
                     Color::rgba(239, 68, 68, 0.70),
-                    Some("Keluarkan dari shelf"),
+                    Some("Remove from shelf"),
                     input,
                 );
             }
@@ -975,8 +988,27 @@ fn draw_file_cards(
                     store.set(Some(ui), "shelf", v);
                 }
             }
+            if ch.pressed && !(pin_hit.hovered || del_hit.hovered) {
+                state.drag_candidate = Some((path.clone(), input.mouse_x, input.mouse_y));
+            }
+            if input.left_down {
+                if let Some((ref dp, sx, sy)) = state.drag_candidate {
+                    if dp == path
+                        && (input.mouse_x - sx).hypot(input.mouse_y - sy) >= 6.0
+                        && std::path::Path::new(dp).exists()
+                    {
+                        state.pending_drag_out = Some(dp.clone());
+                        state.suppress_click_path = Some(dp.clone());
+                        state.drag_candidate = None;
+                    }
+                }
+            }
             if ch.clicked {
-                system::open_path_async(path);
+                if state.suppress_click_path.as_deref() == Some(path.as_str()) {
+                    state.suppress_click_path = None;
+                } else {
+                    system::open_path_async(path);
+                }
             } else if ch.right_clicked {
                 system::reveal_path_async(path);
             }

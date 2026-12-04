@@ -16,11 +16,11 @@ impl MicCapture {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
-            .ok_or_else(|| "Mikrofon default tidak ditemukan".to_string())?;
+            .ok_or_else(|| "Default microphone not found".to_string())?;
 
         let config = device
             .default_input_config()
-            .map_err(|e| format!("Gagal membaca konfigurasi mikrofon: {}", e))?;
+            .map_err(|e| format!("Failed to read microphone config: {}", e))?;
 
         let sample_rate = config.sample_rate().0;
         let channels = config.channels() as usize;
@@ -84,11 +84,11 @@ impl MicCapture {
             ),
             f => return Err(format!("Unsupported sample format: {:?}", f)),
         }
-        .map_err(|e| format!("Gagal membuka stream mikrofon: {}", e))?;
+        .map_err(|e| format!("Failed to open microphone stream: {}", e))?;
 
         stream
             .play()
-            .map_err(|e| format!("Gagal menjalankan stream mikrofon: {}", e))?;
+            .map_err(|e| format!("Failed to start microphone stream: {}", e))?;
 
         Ok(Self {
             _stream: stream,

@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="SelaBar Logo" width="96" />
 </p>
 
-<h1 align="center">SelaBar v0.3.0</h1>
+<h1 align="center">SelaBar v0.3.1</h1>
 
 <p align="center">
   <strong>Dynamic Island, Dynamic Notch &amp; Desktop AI Companion untuk Windows (Pure Rust + Direct2D)</strong>
@@ -34,7 +34,7 @@
 https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 <p align="center">
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest"><strong>⬇ Unduh SelaBar v0.3.0</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest"><strong>⬇ Unduh SelaBar v0.3.1</strong></a> &nbsp;•&nbsp;
   <a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">Unduh Video Kualitas Penuh (MP4 1080p60)</a>
 </p>
 
@@ -86,10 +86,10 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 - **Shortcut Suara & AI**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Dikte langsung ke kursor**), `Ctrl+Alt+C` (**Mode Ask** cepat), serta `Esc` (dengan penghentian suara yang bersih saat berpindah ke Mode Ask).
 - **Downloader Model Whisper Bawaan & Edge Neural TTS**: Pilihan unduhan model **CPU (~190 MB)** atau **CUDA (~882 MB)** ke `%APPDATA%\SelaBar\`, serta suara neural alami (*Gadis / Ardi*) dengan fallback otomatis ke suara offline Windows (*Andika*).
 
-### 5. Companion Interaktif, Focus Timer & Perbaikan Stabilitas v0.3.0
+### 5. Companion Interaktif, Focus Timer & Perbaikan Bug v0.3.1
 - Maskot 3D interaktif dengan **Focus Timer (Pomodoro)**, partikel audio, dan mode **Auto Sleep**.
-- **Perbaikan Stabilitas v0.3.0**: Perbaikan UIA notifikasi **ZapFast / WhatsApp** (keluar dari fokus kolom chat sebelum pencarian & adaptif terhadap ukuran jendela), perbaikan bug Voice tidak berhenti penuh saat beralih ke Mode Ask, serta penyempurnaan tata letak Installer Setup v0.3.0.
-- **Installer Resmi & Auto-Update**: Tersedia `SelaBar-v0.3.0-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
+- **Perbaikan Bug v0.3.1**: UI notch kini 100% Bahasa Inggris yang konsisten, dukungan *OLE drag-out* (`DoDragDrop`) dari File Shelf langsung ke form upload browser/Explorer, monitor usage AI lokal asli (**Claude Code, Codex CLI, & Antigravity `agy` 5 jam / mingguan**), pencocokan artis lirik lebih ketat, `read_file` read-only di mode Auto Asisten, lebar tab Focus & Tasks adaptif, serta deduplikasi notifikasi (`ToastDeduper`) agar notifikasi lama yang sudah dibaca tidak muncul ulang.
+- **Installer Resmi & Auto-Update**: Tersedia `SelaBar-v0.3.1-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
 
 ### 6. Multi-Provider AI (Auto-Fallback), Approval Card & Keamanan
 - Mendukung **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible**, serta **Local / Custom Router** dengan auto-fallback bila salah satu endpoint limit/error, serta mode akses **Auto / Manual**.
@@ -99,8 +99,8 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 ## Cara Download & Menjalankan (GitHub Releases)
 
-1. **Rekomendasi (Installer)**: Unduh **`SelaBar-v0.3.0-Setup.exe`** dari halaman [GitHub Releases](https://github.com/kyyyyraa/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\SelaBar`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
-2. **Opsi Portabel**: Unduh **`SelaBar-v0.3.0-win64-portable.zip`** atau **`SelaBar.exe`** langsung.
+1. **Rekomendasi (Installer)**: Unduh **`SelaBar-v0.3.1-Setup.exe`** dari halaman [GitHub Releases](https://github.com/kyyyyraa/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\SelaBar`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
+2. **Opsi Portabel**: Unduh **`SelaBar-v0.3.1-win64-portable.zip`** atau **`SelaBar.exe`** langsung.
 3. *(Opsional)* Untuk mengaktifkan input suara offline (Whisper), tekan `Ctrl+Alt+V` lalu pilih **Download** → pilih versi **CPU (~190 MB)** atau **CUDA (~882 MB)**.
 4. Buka **Settings → General** untuk mengisi Google Gemini (AI Studio API Key), endpoint OpenAI-Compatible, dan/atau Local Router milikmu, serta Mode Akses (**Auto / Manual**).
 
@@ -125,7 +125,7 @@ Prasyarat: Rust toolchain stabil + Windows 10/11 SDK (`rc.exe`).
 # Jalankan unit test
 cargo test -- --skip resolves_whisper_cuda_and_model_locally
 
-# Build binary release (otomatis menyematkan icon.ico & metadata v0.3.0)
+# Build binary release (otomatis menyematkan icon.ico & metadata v0.3.1)
 cargo build --release --bin SelaBar
 
 # Kemas aset rilis ke folder dist\

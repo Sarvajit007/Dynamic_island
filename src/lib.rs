@@ -243,6 +243,19 @@ pub fn run() {
         });
     }
 
+    // Startup + 15-second native AI CLI usage poller (Claude Code, Codex CLI, Gemini / Antigravity CLI)
+    {
+        let u = svc.ui.clone();
+        svc.rt.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            loop {
+                let items = crate::backend::ai_usage::collect_ai_usage().await;
+                u.send(UiEvent::AiLimitsUpdated(items));
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            }
+        });
+    }
+
     // Startup + 6-hourly background GitHub release update check
     {
         let u = svc.ui.clone();

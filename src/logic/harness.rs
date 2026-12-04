@@ -83,7 +83,7 @@ async fn do_list_models(svc: &BackendServices) -> String {
             ));
             lines.join("\n")
         }
-        _ => "Tidak ada model yang bisa diambil. Pastikan 9router jalan dan API key sudah diisi."
+        _ => "Tidak ada model yang bisa diambil. Pastikan endpoint AI atau API key sudah diisi."
             .to_string(),
     }
 }

@@ -2,7 +2,9 @@ use crate::backend::click_through::{self, ClickThroughManager};
 use crate::backend::display::{monitor_top_for_hwnd, sync_notch_window, sync_zorder_with_myfinder, window_scale_factor};
 use crate::backend::store::StoreManager;
 use crate::backend::win::capture_paste_target;
-use crate::events::{HwndHandle, UiEvent, UiSender, WM_APP_SYNC_ZORDER, WM_APP_WAKE};
+use crate::events::{
+    HwndHandle, UiEvent, UiSender, WM_APP_START_FILE_DRAG, WM_APP_SYNC_ZORDER, WM_APP_WAKE,
+};
 use crate::ui::d2d::{D2dEngine, Rect};
 use crate::ui::widgets::{CursorKind, KeyEvent, UiInput};
 use crate::voice::hotkey::HotkeyManager;
@@ -29,9 +31,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowLongPtrW,
-    GetWindowRect, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage,
-    RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer, SetWindowDisplayAffinity,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, UpdateLayeredWindow,
+    GetWindowRect, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, TranslateMessage, UpdateLayeredWindow,
     UpdateLayeredWindowIndirect, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GWLP_USERDATA, HTCLIENT,
     HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM, MA_NOACTIVATE, MSG, SWP_NOMOVE,
     SWP_NOZORDER, SW_SHOWNOACTIVATE, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, WDA_EXCLUDEFROMCAPTURE,
@@ -62,6 +64,7 @@ pub struct FrameDirectives {
     pub frame_interval_ms: u32,
     pub target_display_id: String,
     pub request_redraw: bool,
+    pub start_file_drag: Option<String>,
 }
 
 impl Default for FrameDirectives {
@@ -77,6 +80,7 @@ impl Default for FrameDirectives {
             frame_interval_ms: 0,
             target_display_id: String::new(),
             request_redraw: false,
+            start_file_drag: None,
         }
     }
 }
@@ -198,6 +202,7 @@ struct WindowHost<A: UiApp> {
     full_upload_needed: bool,
     prev_dirty_bottom_phys: u32,
     last_win_pos: (i32, i32),
+    pending_file_drag: Option<String>,
 }
 
 impl<A: UiApp> WindowHost<A> {
@@ -510,6 +515,13 @@ impl<A: UiApp> WindowHost<A> {
                 let _ = SetTimer(Some(self.hwnd), TIMER_RENDER_ID, desired_ms, None);
             }
         }
+
+        if let Some(path) = dir.start_file_drag {
+            self.pending_file_drag = Some(path);
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_APP_START_FILE_DRAG, WPARAM(0), LPARAM(0));
+            }
+        }
     }
 }
 
@@ -604,6 +616,7 @@ pub fn run_window<A: UiApp + 'static>(
             full_upload_needed: true,
             prev_dirty_bottom_phys: 0,
             last_win_pos: (i32::MIN, i32::MIN),
+            pending_file_drag: None,
         }));
 
         let raw_ptr = Rc::into_raw(host.clone());
@@ -859,6 +872,36 @@ unsafe extern "system" fn wnd_proc<A: UiApp + 'static>(
         }
         WM_APP_SYNC_ZORDER => {
             sync_zorder_with_myfinder(HwndHandle(hwnd.0 as isize));
+            return LRESULT(0);
+        }
+        WM_APP_START_FILE_DRAG => {
+            if let Some(rc) = host_from_hwnd::<A>(hwnd) {
+                let drag_ctx = if let Ok(mut h) = rc.try_borrow_mut() {
+                    let path = h.pending_file_drag.take();
+                    let ct = h.click_through.clone();
+                    if path.is_some() {
+                        h.ignore_cursor = true;
+                        h.sync_ex_style();
+                    }
+                    Some((path, ct))
+                } else {
+                    None
+                };
+                if let Some((Some(path), ct)) = drag_ctx {
+                    let handle = HwndHandle(hwnd.0 as isize);
+                    ct.set_drag_out_active(handle, true);
+                    let _ = crate::backend::drop_target::start_file_drag_out(&path);
+                    ct.set_drag_out_active(handle, false);
+                    if let Ok(mut h) = rc.try_borrow_mut() {
+                        h.input.left_down = false;
+                        h.input.left_pressed = false;
+                        h.input.left_released = false;
+                        h.app.on_event(UiEvent::FileDragOutFinished);
+                        h.dirty = true;
+                        h.tick_and_render();
+                    }
+                }
+            }
             return LRESULT(0);
         }
         WM_DPICHANGED => {

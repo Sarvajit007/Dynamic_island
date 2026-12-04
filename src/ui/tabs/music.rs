@@ -232,9 +232,9 @@ fn draw_audio_output_panel(
         mute_col,
         Color::white(0.10),
         Some(if state.audio_snapshot.muted {
-            "Nyalakan suara (Unmute)"
+            "Unmute audio"
         } else {
-            "Bisukan suara (Mute)"
+            "Mute audio"
         }),
         input,
     ) {
@@ -247,7 +247,7 @@ fn draw_audio_output_panel(
         "music_audio_close",
         back_r,
         CursorKind::Pointer,
-        Some("Kembali ke pemutar musik".to_string()),
+        Some("Back to music player".to_string()),
         input,
     );
     d2d.fill_circle(
@@ -359,7 +359,7 @@ fn draw_audio_output_panel(
     );
     if state.audio_snapshot.devices.is_empty() {
         d2d.draw_text(
-            "Memindai perangkat output audio...",
+            "Scanning audio output devices...",
             list_r,
             &TextStyle::default()
                 .size(12.0)
@@ -387,7 +387,7 @@ fn draw_audio_output_panel(
                 format!("music_audio_dev_{}", idx),
                 rr,
                 CursorKind::Pointer,
-                Some("Pilih sebagai output suara utama".to_string()),
+                Some("Set as default audio output".to_string()),
                 input,
             );
             let bg_a = if rh.hovered {
@@ -500,7 +500,7 @@ pub fn draw_music(
             1.0,
         );
         d2d.draw_text(
-            "Tidak ada media yang sedang diputar",
+            "No media currently playing",
             Rect::new(content.x + 20.0, content.center_y() + 2.0, content.w - 40.0, 22.0),
             &TextStyle::default()
                 .size(12.0)
@@ -719,9 +719,9 @@ pub fn draw_music(
         lyr_btn,
         CursorKind::Pointer,
         Some(if settings.lyrics_on_closed {
-            "Lirik di notch tertutup: Aktif".to_string()
+            "Lyrics on closed notch: On".to_string()
         } else {
-            "Lirik di notch tertutup: Nonaktif".to_string()
+            "Lyrics on closed notch: Off".to_string()
         }),
         input,
     );
@@ -763,7 +763,7 @@ pub fn draw_music(
         16.0,
         Color::white(0.90),
         Color::white(0.10),
-        Some("Sebelumnya"),
+        Some("Previous"),
         input,
     ) {
         smtc::media_key_and_refresh(rt, ui, "prev", &m.source_app_id, &m.title);
@@ -780,7 +780,7 @@ pub fn draw_music(
         19.0,
         Color::white(0.98),
         Color::white(0.12),
-        Some(if m.is_playing { "Jeda" } else { "Putar" }),
+        Some(if m.is_playing { "Pause" } else { "Play" }),
         input,
     ) {
         smtc::media_key_and_refresh(rt, ui, "playpause", &m.source_app_id, &m.title);
@@ -797,7 +797,7 @@ pub fn draw_music(
         16.0,
         Color::white(0.90),
         Color::white(0.10),
-        Some("Berikutnya"),
+        Some("Next"),
         input,
     ) {
         smtc::media_key_and_refresh(rt, ui, "next", &m.source_app_id, &m.title);
@@ -826,7 +826,7 @@ pub fn draw_music(
     if lyrics.status == "loading" {
         draw_three_dots(d2d, lyr_area.x + 8.0, lyr_area.center_y() - 10.0, true, input.now_ms);
         d2d.draw_text(
-            "Mencari lirik di LRCLIB...",
+            "Searching LRCLIB for lyrics...",
             Rect::new(lyr_area.x, lyr_area.center_y() + 4.0, lyr_area.w, 20.0),
             &TextStyle::default()
                 .size(11.5)
@@ -875,7 +875,7 @@ pub fn draw_music(
     }
     if lyrics.lines.is_empty() {
         d2d.draw_text(
-            "Lirik tidak tersedia untuk lagu ini",
+            "Lyrics unavailable for this track",
             lyr_area,
             &TextStyle::default()
                 .size(12.5)
@@ -914,7 +914,7 @@ pub fn draw_music(
                 format!("lyr_line_{}", idx),
                 lr,
                 CursorKind::Pointer,
-                Some("Klik untuk lompat ke baris ini".to_string()),
+                Some("Click to jump to this line".to_string()),
                 input,
             );
             let txt = line.text.trim();

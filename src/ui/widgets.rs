@@ -1152,7 +1152,7 @@ pub fn draw_attachment_chips(
             format!("{}_rm_{}", id_prefix, idx),
             close_r,
             CursorKind::Pointer,
-            Some("Hapus lampiran".to_string()),
+            Some("Remove attachment".to_string()),
             input,
         );
         if xh.hovered {

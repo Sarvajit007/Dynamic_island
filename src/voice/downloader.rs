@@ -508,7 +508,7 @@ async fn run_download_job(
 
     let total_steps = (need_cli as usize) + (need_model as usize);
     if total_steps == 0 && whisper::is_available() {
-        return Ok(format!("Model suara {} sudah siap dipakai!", kind.label()));
+        return Ok(format!("{} voice model is ready!", kind.label()));
     }
 
     let root = install_root();
@@ -524,7 +524,7 @@ async fn run_download_job(
         .map_err(|e| DownloadOutcome::Failed(format!("buat folder SelaBar: {}", e)))?;
 
     let client = reqwest::Client::builder()
-        .user_agent("SelaBar/0.3.0")
+        .user_agent("SelaBar/0.3.1")
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(35))
         .build()
@@ -536,7 +536,7 @@ async fn run_download_job(
     if need_cli {
         step_num += 1;
         let stage = format!(
-            "({}/{}) Mengunduh runtime Whisper {}...",
+            "({}/{}) Downloading Whisper {} runtime...",
             step_num,
             total_steps,
             kind.label()
@@ -566,7 +566,7 @@ async fn run_download_job(
                     &client,
                     &root,
                     WhisperBackendKind::Cpu,
-                    "CUDA tidak kompatibel di PC ini — memasang fallback CPU...",
+                    "CUDA incompatible on this PC — installing CPU fallback...",
                     cancel,
                     ui,
                 )
@@ -596,7 +596,7 @@ async fn run_download_job(
         let _ = tokio::fs::remove_file(&model_part).await;
 
         let stage = format!(
-            "({}/{}) Mengunduh model suara ({})...",
+            "({}/{}) Downloading voice model ({})...",
             step_num, total_steps, MODEL_FILE
         );
 
@@ -635,12 +635,12 @@ async fn run_download_job(
             whisper::model_path()
         ));
         return Err(DownloadOutcome::Failed(
-            "Unduhan selesai, namun file runtime atau model belum terdeteksi.".to_string(),
+            "Download finished, but runtime or model file was not detected.".to_string(),
         ));
     }
 
     let label = whisper::active_backend_label().unwrap_or_else(|| final_kind.label().to_string());
-    Ok(format!("Model suara siap dipakai ({})!", label))
+    Ok(format!("Voice model ready ({})!", label))
 }
 
 #[cfg(test)]

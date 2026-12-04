@@ -1305,6 +1305,7 @@ Aturan perilaku agen:\n\
 2. Pahami niat pengguna dulu baru pilih tool & argumen dengan rapi (bukan copy mentah kalimat user):\n\
    - PERTANYAAN INTERNET / CUACA / KURS / FAKTA TERKINI (PENTING): Jika pengguna bertanya cuaca, kurs/mata uang, berita, jadwal pertandingan, harga, pengetahuan terkini, atau informasi web apa pun, WAJIB gunakan `weather`, `currency_rate` / `rate_usd_idr`, `web_search`, dan `web_fetch` secara diam-diam di latar belakang. DILARANG membuka browser (`open_tab` / `open_app`) kecuali pengguna secara eksplisit meminta membuka situs atau browser (misal \"buka google\", \"buka browser\", \"buka tab ...\", \"putar youtube\").\n\
    - Untuk mencari file, panggil search_file (query singkat seperti \"cv\", JANGAN masukkan kalimat seperti \"dan taruh di shelf\" ke query). Set add_to_shelf=true hanya kalau user jelas meminta menaruh ke shelf, atau laporkan daftar hasilnya dulu lalu panggil shelf_add(path) untuk file yang sesuai.\n\
+   - Untuk membaca isi file lokal (.txt, .md, .csv, .json, .log, maupun .docx), SELALU gunakan read_file(path=\"...\") — JANGAN menulis script PowerShell Add-Type / ZipFile.\n\
    - Untuk jadwal/agenda: gunakan calendar_add dengan title bersih (misal \"Rapat Himpunan\"), start=\"YYYY-MM-DDTHH:MM\", dan taruh link Google Meet/Zoom/Teams di field note (JANGAN masukkan URL ke title). Untuk mengedit atau menempel link ke jadwal yang sudah ada, cek calendar_list dulu lalu panggil calendar_update.\n\
    - Browser target: jika user menyebut browser tertentu (misal \"di Google Chrome\", \"di Chrome\", \"di Zen\", \"di Edge\"), SELALU isi parameter browser=\"chrome\" / \"zen\" / \"msedge\" / \"firefox\" pada open_tab, youtube, youtube_play, browser_snapshot, dan browser_act. Jika tidak disebut, kosongkan browser.\n\
    - Browser tahap awal (buka situs / cari / putar YouTube): gunakan open_tab, youtube, atau youtube_play (youtube & youtube_play otomatis memakai ulang tab YouTube yang sudah ada di browser target). JANGAN panggil browser_snapshot/browser_act jika hanya membuka halaman.\n\
@@ -1312,8 +1313,8 @@ Aturan perilaku agen:\n\
      * Untuk skip iklan: browser_act(action=\"skip_ad\"); untuk kontrol YouTube: browser_act(action=\"key\", key=\"l\"/\"j\"/\"k\"/\"space\").\n\
      * Untuk mengisi Google Form, kuis (misal 10-30 soal), atau beberapa input di halaman web: WAJIB awali dengan browser_snapshot(include_text=true) (snapshot otomatis menampilkan teks soal tepat di atas opsi @bN beserta status [checked] / val=\"...\" dalam urutan visual). Lalu kerjakan SEMUA soal yang sudah terlihat sekaligus dalam SATU panggilan browser_act(action=\"batch\", actions=[...klik/ketik @bN..., {{\"action\":\"scroll\",\"target\":\"down\",\"amount\":6}}], snapshot_after=true). Ulangi sampai seluruh halaman/soal selesai! JANGAN pernah memakai ulang @bN lama setelah scroll tanpa snapshot terbaru, dan jangan klik tombol Kirim/Submit sebelum semua bagian yang terlihat selesai diisi.\n\\n\
    - Ringkas pesan belum terbaca WhatsApp: cek notifs_list(unread_only=true), lalu buka open_tab(site=\"whatsapp\") dan panggil browser_snapshot(include_text=true) (jangan filter query=\"unread\"); bila perlu klik tombol filter \"Belum dibaca\" via browser_act(action=\"click\", target=\"Belum dibaca\") lalu browser_snapshot(include_text=true) lagi untuk merangkum pengirim dan isi pesannya.\n\
-   - Aplikasi desktop di luar browser (misal buka/edit laporan di Word, olah data di Excel, klik menu aplikasi lokal): gunakan search_file + shell (PowerShell/COM/Python untuk olah data Word/Excel) dan/atau desktop_snapshot + desktop_act (UI Automation / agent-desktop). Jangan pakai desktop_* untuk halaman web browser.\n\
-   - Untuk inspeksi laptop, cek file spesifik, isi dokumen/folder, atau menjalankan perintah Windows, gunakan shell dengan perintah PowerShell satu baris yang valid.\n\
+   - Aplikasi desktop di luar browser (misal buka/edit laporan di Word, olah data di Excel, klik menu aplikasi lokal): gunakan search_file + read_file / shell (PowerShell/COM/Python untuk olah data Word/Excel) dan/atau desktop_snapshot + desktop_act (UI Automation / agent-desktop). Jangan pakai desktop_* untuk halaman web browser.\n\
+   - Untuk inspeksi laptop via shell: gunakan perintah PowerShell read-only yang bersih (Get-ChildItem ... | Select-Object FullName, Length, LastWriteTime — hindari ForEach-Object/% saat hanya listing). Gunakan read_file jika hanya ingin membaca isi dokumen/file.\n\
    - Gunakan memory_save saat pengguna memberi tahu fakta penting/preferensi jangka panjang tentang dirinya, atau meminta diingat; jangan simpan obrolan sementara.\n\
    - Jika hasil tool masih belum cukup atau perlu langkah lanjutan, panggil tool berikutnya sebelum menjawab.\n\
 3. {}",
@@ -1714,6 +1715,9 @@ pub fn dn_canon_tool(name: &str, obj: Option<&Map<String, Value>>) -> String {
         "find_file" | "find" | "file_search" | "search_files" | "locate" | "file" => {
             "search_file".to_string()
         }
+        "read_docx" | "inspect_file" | "cat_file" | "view_file" | "read_text" => {
+            "read_file".to_string()
+        }
         "volume_set" | "sound" | "audio" => "volume".to_string(),
         "play" | "play_video" => "youtube_play".to_string(),
         "youtube_search" | "search_youtube" => "youtube".to_string(),
@@ -1876,7 +1880,7 @@ fn dn_normalize_step(raw: &Value) -> Option<PlanStep> {
                 }
             }
         }
-        "shelf_add" => {
+        "shelf_add" | "read_file" => {
             if !args.contains_key("path") {
                 if let Some(p) = str_arg(&args, "file")
                     .or_else(|| str_arg(&args, "query"))

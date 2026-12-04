@@ -24,6 +24,7 @@ pub struct ClickThroughManager {
     bounds: Arc<Mutex<Vec<Rect>>>,
     last_cursor_inside: Arc<AtomicBool>,
     drag_active: Arc<AtomicBool>,
+    drag_out_active: Arc<AtomicBool>,
     notch_open: Arc<AtomicBool>,
 }
 
@@ -33,6 +34,7 @@ impl ClickThroughManager {
             bounds: Arc::new(Mutex::new(Vec::new())),
             last_cursor_inside: Arc::new(AtomicBool::new(false)),
             drag_active: Arc::new(AtomicBool::new(false)),
+            drag_out_active: Arc::new(AtomicBool::new(false)),
             notch_open: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -54,10 +56,20 @@ impl ClickThroughManager {
         }
     }
 
+    pub fn set_drag_out_active(&self, hwnd: HwndHandle, active: bool) {
+        self.drag_out_active.store(active, Ordering::SeqCst);
+        crate::backend::drop_target::set_self_dragging(active);
+        if active {
+            self.last_cursor_inside.store(false, Ordering::SeqCst);
+            set_ignore_cursor_events(hwnd, true);
+        }
+    }
+
     pub fn start_polling(&self, hwnd: HwndHandle, ui: UiSender) {
         let bounds_clone = Arc::clone(&self.bounds);
         let last_inside_clone = Arc::clone(&self.last_cursor_inside);
         let drag_clone = Arc::clone(&self.drag_active);
+        let drag_out_clone = Arc::clone(&self.drag_out_active);
         let open_clone = Arc::clone(&self.notch_open);
 
         std::thread::spawn(move || {
@@ -99,7 +111,9 @@ impl ClickThroughManager {
                 let rel_x = ((cur_x - win_x) / scale).round() as i32;
                 let rel_y = ((cur_y - win_y) / scale).round() as i32;
 
-                let is_inside = if drag_clone.load(Ordering::Relaxed) {
+                let is_inside = if drag_out_clone.load(Ordering::SeqCst) {
+                    false
+                } else if drag_clone.load(Ordering::Relaxed) {
                     true
                 } else {
                     let guard = bounds_clone.lock().unwrap_or_else(|e| e.into_inner());
@@ -117,31 +131,41 @@ impl ClickThroughManager {
 
                 // Only keep click-through unlocked for clicks that STARTED inside the notch;
                 // outside clicks immediately close an unpinned open notch instead of locking hover.
+                // While dragging a file OUT of Shelf, keep WS_EX_TRANSPARENT forced on so windows
+                // beneath the top 500px overlay (browser forms, Explorer, etc.) receive the drop.
+                let drag_out_now = drag_out_clone.load(Ordering::SeqCst);
                 let lmb_down = unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 };
-                let just_pressed = lmb_down && !prev_lmb_down;
-                if just_pressed {
-                    if is_inside {
-                        pressed_inside = true;
-                        release_grace = 3;
+                let effective_inside = if drag_out_now {
+                    pressed_inside = false;
+                    release_grace = 0;
+                    prev_lmb_down = lmb_down;
+                    false
+                } else {
+                    let just_pressed = lmb_down && !prev_lmb_down;
+                    if just_pressed {
+                        if is_inside {
+                            pressed_inside = true;
+                            release_grace = 3;
+                        } else {
+                            pressed_inside = false;
+                            release_grace = 0;
+                            if open_clone.load(Ordering::Relaxed) {
+                                ui.send(UiEvent::OutsideClick);
+                            }
+                        }
+                    } else if lmb_down {
+                        if pressed_inside {
+                            release_grace = 3;
+                        }
                     } else {
                         pressed_inside = false;
-                        release_grace = 0;
-                        if open_clone.load(Ordering::Relaxed) {
-                            ui.send(UiEvent::OutsideClick);
+                        if release_grace > 0 {
+                            release_grace -= 1;
                         }
                     }
-                } else if lmb_down {
-                    if pressed_inside {
-                        release_grace = 3;
-                    }
-                } else {
-                    pressed_inside = false;
-                    if release_grace > 0 {
-                        release_grace -= 1;
-                    }
-                }
-                prev_lmb_down = lmb_down;
-                let effective_inside = is_inside || pressed_inside || release_grace > 0;
+                    prev_lmb_down = lmb_down;
+                    is_inside || pressed_inside || release_grace > 0
+                };
 
                 let was_inside = last_inside_clone.swap(effective_inside, Ordering::SeqCst);
                 if first_poll || effective_inside != was_inside {

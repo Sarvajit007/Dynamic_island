@@ -4,6 +4,7 @@ use serde_json::Value;
 
 pub const WM_APP_WAKE: u32 = 0x8001;
 pub const WM_APP_SYNC_ZORDER: u32 = 0x8005;
+pub const WM_APP_START_FILE_DRAG: u32 = 0x8006;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HwndHandle(pub isize);
@@ -213,13 +214,18 @@ pub struct LiveUsage {
     pub mem: f32,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AiLimitItem {
     pub id: String,
+    pub provider: String,
     pub label: String,
     pub window: String,
     pub used_pct: f32,
+    pub ring_fill: f32,
+    pub center_text: String,
     pub reset_label: String,
+    pub detail: String,
+    pub installed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +273,7 @@ pub enum UiEvent {
     FilesDragEnter,
     FilesDragLeave,
     ShelfDropped(Vec<String>),
+    FileDragOutFinished,
     AiApprovalRequested(ApprovalRequest),
     AiApprovalDismissed { id: String },
     CursorMoved { x: i32, y: i32 },
@@ -363,6 +370,7 @@ pub enum UiEvent {
     BatteryUpdated(BatteryState),
     NetworkChanged { connected: bool },
     LiveUsageUpdated(LiveUsage),
+    AiLimitsUpdated(Vec<AiLimitItem>),
     PhotoPicked(String),
     OutsideClick,
     WindowBoundsResynced,

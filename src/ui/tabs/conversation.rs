@@ -87,7 +87,7 @@ pub fn draw_conversation(
     let active_title = active_sess
         .map(|s| s.title.as_str())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or("Utama");
+        .unwrap_or("Main");
     let hdr_y = notch_rect.y + 40.0;
     let sess_lbl = format!("{}  ▾", active_title);
     let sess_st = TextStyle::default().size(10.5).semibold().nowrap();
@@ -98,7 +98,7 @@ pub fn draw_conversation(
         "convo_sess_btn",
         sess_btn_r,
         CursorKind::Pointer,
-        Some("Pilih atau ganti sesi chat".to_string()),
+        Some("Select or switch chat session".to_string()),
         input,
     );
     d2d.fill_rounded_rect(
@@ -127,7 +127,7 @@ pub fn draw_conversation(
         hits,
         "convo_sess_new",
         new_btn_r,
-        "+ Baru",
+        "+ New",
         false,
         None,
         input,
@@ -145,7 +145,7 @@ pub fn draw_conversation(
             hits,
             "convo_resume_btn",
             res_r,
-            "↻ Lanjut",
+            "↻ Resume",
             true,
             Some(Color::rgb(56, 189, 248)),
             input,
@@ -211,7 +211,7 @@ pub fn draw_conversation(
 
     if entries.is_empty() && !thinking {
         d2d.draw_text(
-            "Mulai percakapan atau ketik /help",
+            "Start a conversation or type /help",
             area,
             &TextStyle::default()
                 .size(12.0)
@@ -245,7 +245,7 @@ pub fn draw_conversation(
                     );
                     let ok_flag = cmd_ok.unwrap_or(true);
                     d2d.draw_text(
-                        if ok_flag { "✓ Done" } else { "× Gagal" },
+                        if ok_flag { "✓ Done" } else { "× Failed" },
                         Rect::new(pr.right() - 62.0, pr.y, 54.0, pr.h),
                         &TextStyle::default()
                             .size(10.0)
@@ -311,7 +311,7 @@ pub fn draw_conversation(
                     let (st_lbl, st_col) = if live_ok.unwrap_or(true) {
                         ("✓ Done", Color::rgb(52, 211, 153))
                     } else {
-                        ("× Gagal", Color::rgb(248, 113, 113))
+                        ("× Failed", Color::rgb(248, 113, 113))
                     };
                     d2d.draw_text(
                         st_lbl,
@@ -408,7 +408,7 @@ pub fn draw_conversation(
         hits,
         "convo_inp",
         inp_r,
-        "Pesan atau /help...",
+        "Message or /help...",
         false,
         Some(inp_txt_st),
         &cap_style,
@@ -457,9 +457,9 @@ pub fn draw_conversation(
         CursorKind::Pointer,
         Some(
             if stop_mode {
-                "Hentikan eksekusi AI"
+                "Stop AI execution"
             } else {
-                "Kirim pesan"
+                "Send message"
             }
             .to_string(),
         ),
@@ -684,7 +684,7 @@ pub fn draw_conversation(
                 &format!("convo_sess_del_{}", i),
                 del_r,
                 CursorKind::Pointer,
-                Some("Hapus sesi ini".to_string()),
+                Some("Delete this session".to_string()),
                 input,
             );
             let pick_r = Rect::new(row_r.x, row_r.y, (row_r.w - 26.0).max(40.0), row_r.h);

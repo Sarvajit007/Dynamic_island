@@ -167,7 +167,7 @@ pub fn draw_calendar(
         12.0,
         Color::white(0.70),
         Color::white(0.09),
-        Some("Bulan sebelumnya"),
+        Some("Previous month"),
         input,
     ) {
         if state.view_month == 1 {
@@ -186,7 +186,7 @@ pub fn draw_calendar(
         12.0,
         Color::white(0.70),
         Color::white(0.09),
-        Some("Bulan berikutnya"),
+        Some("Next month"),
         input,
     ) {
         if state.view_month == 12 {
@@ -442,7 +442,7 @@ pub fn draw_calendar(
     );
     if day_events.is_empty() {
         d2d.draw_text(
-            "Tidak ada acara di tanggal ini",
+            "No events on this date",
             list_r,
             &TextStyle::default()
                 .size(11.0)
@@ -564,7 +564,7 @@ pub fn draw_calendar(
                     10.5,
                     Color::white(0.55),
                     Color::rgba(239, 68, 68, 0.25),
-                    Some("Hapus acara"),
+                    Some("Delete event"),
                     input,
                 )
             {

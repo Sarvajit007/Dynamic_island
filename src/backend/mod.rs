@@ -1,3 +1,4 @@
+pub mod ai_usage;
 pub mod approval_gate;
 pub mod audio_out;
 pub mod click_through;

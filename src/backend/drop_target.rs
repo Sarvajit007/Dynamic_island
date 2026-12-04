@@ -1,14 +1,104 @@
 use crate::backend::click_through::ClickThroughManager;
 use crate::events::{HwndHandle, UiEvent, UiSender};
-use windows::core::{implement, Ref, Result};
-use windows::Win32::Foundation::{HWND, POINTL};
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::core::{implement, BOOL, PCWSTR, Ref, Result, HRESULT};
+use windows::Win32::Foundation::{
+    DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, POINTL, S_OK,
+};
 use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
 use windows::Win32::System::Ole::{
-    IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, CF_HDROP, DROPEFFECT,
-    DROPEFFECT_COPY, DROPEFFECT_NONE,
+    DoDragDrop, IDropSource, IDropSource_Impl, IDropTarget, IDropTarget_Impl, RegisterDragDrop,
+    ReleaseStgMedium, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
 };
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::{
+    DragQueryFileW, ILCreateFromPathW, ILFree, IShellFolder, SHBindToParent, HDROP,
+};
+
+static SELF_DRAGGING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_self_dragging() -> bool {
+    SELF_DRAGGING.load(Ordering::SeqCst)
+}
+
+pub fn set_self_dragging(active: bool) {
+    SELF_DRAGGING.store(active, Ordering::SeqCst);
+}
+
+#[implement(IDropSource)]
+struct FileDropSource;
+
+impl IDropSource_Impl for FileDropSource_Impl {
+    fn QueryContinueDrag(
+        &self,
+        fescapepressed: BOOL,
+        grfkeystate: MODIFIERKEYS_FLAGS,
+    ) -> HRESULT {
+        if fescapepressed.as_bool() {
+            DRAGDROP_S_CANCEL
+        } else if (grfkeystate & MK_LBUTTON).0 == 0 {
+            DRAGDROP_S_DROP
+        } else {
+            S_OK
+        }
+    }
+
+    fn GiveFeedback(&self, _dweffect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+struct PidlGuard(*mut ITEMIDLIST);
+
+impl Drop for PidlGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                ILFree(Some(self.0));
+            }
+        }
+    }
+}
+
+/// Start a native Windows OLE file drag-out operation (`COPY | LINK`, never `MOVE`)
+/// so Shelf files can be dropped into browser upload inputs, Explorer, WhatsApp, etc.
+pub fn start_file_drag_out(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return false;
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+        if pidl.is_null() {
+            return false;
+        }
+        let _guard = PidlGuard(pidl);
+        let mut child_pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        let Ok(parent): Result<IShellFolder> = SHBindToParent(pidl, Some(&mut child_pidl)) else {
+            return false;
+        };
+        if child_pidl.is_null() {
+            return false;
+        }
+        let children = [child_pidl as *const ITEMIDLIST];
+        let Ok(data_obj): Result<IDataObject> =
+            parent.GetUIObjectOf(HWND::default(), &children, None)
+        else {
+            return false;
+        };
+        let drop_source: IDropSource = FileDropSource.into();
+        let mut effect = DROPEFFECT_NONE;
+        let hr = DoDragDrop(
+            &data_obj,
+            &drop_source,
+            DROPEFFECT_COPY | DROPEFFECT_LINK,
+            &mut effect,
+        );
+        hr == DRAGDROP_S_DROP || hr == S_OK
+    }
+}
 
 #[implement(IDropTarget)]
 struct NotchDropTarget {
@@ -70,6 +160,14 @@ impl IDropTarget_Impl for NotchDropTarget_Impl {
         _pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> Result<()> {
+        if is_self_dragging() {
+            if !pdweffect.is_null() {
+                unsafe {
+                    *pdweffect = DROPEFFECT_NONE;
+                }
+            }
+            return Ok(());
+        }
         let obj = pdataobj.as_ref();
         let ok = NotchDropTarget::has_hdrop(&obj);
         if !pdweffect.is_null() {
@@ -92,13 +190,20 @@ impl IDropTarget_Impl for NotchDropTarget_Impl {
     ) -> Result<()> {
         if !pdweffect.is_null() {
             unsafe {
-                *pdweffect = DROPEFFECT_COPY;
+                *pdweffect = if is_self_dragging() {
+                    DROPEFFECT_NONE
+                } else {
+                    DROPEFFECT_COPY
+                };
             }
         }
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        if is_self_dragging() {
+            return Ok(());
+        }
         self.click_through.set_drag_active(self.hwnd, false);
         self.ui.send(UiEvent::FilesDragLeave);
         Ok(())
@@ -111,6 +216,14 @@ impl IDropTarget_Impl for NotchDropTarget_Impl {
         _pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> Result<()> {
+        if is_self_dragging() {
+            if !pdweffect.is_null() {
+                unsafe {
+                    *pdweffect = DROPEFFECT_NONE;
+                }
+            }
+            return Ok(());
+        }
         let obj = pdataobj.as_ref();
         let paths = NotchDropTarget::extract_paths(&obj);
         if !pdweffect.is_null() {

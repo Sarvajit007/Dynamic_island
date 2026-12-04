@@ -170,10 +170,10 @@ pub fn notif_primary_action_label(
     .iter()
     .any(|k| call_txt.contains(k))
     {
-        return "Buka";
+        return "Open";
     }
     if has_inputs {
-        return "Balas";
+        return "Reply";
     }
     let combined = format!("{} {} {}", app, site, title).to_lowercase();
     if [
@@ -182,7 +182,7 @@ pub fn notif_primary_action_label(
     .iter()
     .any(|k| combined.contains(k))
     {
-        return "Balas";
+        return "Reply";
     }
     let sys_txt = format!("{} {}", combined, body.to_lowercase());
     if [
@@ -199,9 +199,9 @@ pub fn notif_primary_action_label(
     .iter()
     .any(|k| sys_txt.contains(k))
     {
-        return "Cek";
+        return "Check";
     }
-    "Buka"
+    "Open"
 }
 
 pub fn extract_otp_code(text: &str) -> Option<String> {
@@ -236,9 +236,9 @@ pub fn draw_privacy_dots(
         d2d.fill_circle(cx, center_y, 6.2, col.with_alpha(0.24));
         d2d.fill_circle(cx, center_y, 3.5, col);
         let tip = if privacy.mic_apps.is_empty() {
-            "Mikrofon sedang aktif".to_string()
+            "Microphone is active".to_string()
         } else {
-            format!("Mikrofon aktif: {}", privacy.mic_apps.join(", "))
+            format!("Microphone active: {}", privacy.mic_apps.join(", "))
         };
         let _ = hits.register(
             format!("{}_mic", id_prefix),
@@ -255,9 +255,9 @@ pub fn draw_privacy_dots(
         d2d.fill_circle(cx, center_y, 6.2, col.with_alpha(0.24));
         d2d.fill_circle(cx, center_y, 3.5, col);
         let tip = if privacy.camera_apps.is_empty() {
-            "Kamera sedang aktif".to_string()
+            "Camera is active".to_string()
         } else {
-            format!("Kamera aktif: {}", privacy.camera_apps.join(", "))
+            format!("Camera active: {}", privacy.camera_apps.join(", "))
         };
         let _ = hits.register(
             format!("{}_cam", id_prefix),
@@ -284,7 +284,7 @@ fn is_voice_error(status: &str) -> bool {
 
 fn notif_effective_body<'a>(payload: &'a NotifPayload, buf: &'a mut String) -> &'a str {
     if payload.is_call && payload.body.trim().is_empty() {
-        *buf = format!("Panggilan masuk • {}", payload.app);
+        *buf = format!("Incoming call • {}", payload.app);
         buf.as_str()
     } else {
         payload.body.as_str()
@@ -663,7 +663,7 @@ pub fn draw_popup(
                             "ask_math_inline",
                             res_r,
                             CursorKind::Pointer,
-                            Some(format!("Hasil: {} — klik atau Enter untuk salin", m.display)),
+                            Some(format!("Result: {} — click or press Enter to copy", m.display)),
                             input,
                         );
                         d2d.draw_text(&m.display, res_r, &math_st);
@@ -684,7 +684,7 @@ pub fn draw_popup(
                     "ask_math_copy",
                     pill_r,
                     CursorKind::Pointer,
-                    Some(format!("Salin {} ke clipboard", m.raw)),
+                    Some(format!("Copy {} to clipboard", m.raw)),
                     input,
                 );
                 d2d.fill_rounded_rect(
@@ -699,7 +699,7 @@ pub fn draw_popup(
                     Color::rgba(56, 189, 248, if ph.hovered { 0.65 } else { 0.36 }),
                 );
                 d2d.draw_text(
-                    "↵ Salin",
+                    "↵ Copy",
                     pill_r,
                     &TextStyle::default()
                         .size(10.5)
@@ -720,7 +720,7 @@ pub fn draw_popup(
                 );
                 d2d.fill_rounded_rect(pill_r, 11.5, Color::rgba(52, 211, 153, 0.18));
                 d2d.draw_text(
-                    "✓ Salin",
+                    "✓ Copied",
                     pill_r,
                     &TextStyle::default()
                         .size(10.5)
@@ -744,7 +744,7 @@ pub fn draw_popup(
                     pill_r,
                     CursorKind::Pointer,
                     Some(format!(
-                        "Buka {} langsung tanpa AI (Enter) · Ctrl+Enter tanya AI",
+                        "Open {} directly without AI (Enter) · Ctrl+Enter ask AI",
                         sp.label
                     )),
                     input,
@@ -826,11 +826,11 @@ pub fn draw_popup(
                 CursorKind::Pointer,
                 Some(
                     (if *loading {
-                        "Hentikan"
+                        "Stop"
                     } else if live_spotlight.is_some() {
-                        "Buka aplikasi (Enter)"
+                        "Open app (Enter)"
                     } else {
-                        "Tanya SelaBar (Enter)"
+                        "Ask SelaBar (Enter)"
                     })
                     .to_string(),
                 ),
@@ -878,7 +878,7 @@ pub fn draw_popup(
                     }
                     *inline_approval = None;
                     if answer.trim().is_empty() {
-                        *answer = "Dihentikan di tengah jalan. Konteks langkah tersimpan — ketik 'lanjutin' atau klik Lanjut.".to_string();
+                        *answer = "Stopped mid-task. Step context saved — type 'continue' or click Resume.".to_string();
                     }
                     fire_query = None;
                 } else if can_submit {
@@ -967,7 +967,7 @@ pub fn draw_popup(
                         1.0,
                     );
                     let title_txt = if req.title.is_empty() {
-                        "Perlu izin Anda"
+                        "Permission required"
                     } else {
                         req.title.as_str()
                     };
@@ -1008,7 +1008,7 @@ pub fn draw_popup(
 
                     let btn_y = card.bottom() - 30.0;
                     let allow_lbl = if req.tool == "calendar_add" {
-                        "Simpan  ↵"
+                        "Save  ↵"
                     } else {
                         "Run  ↵"
                     };
@@ -1144,9 +1144,9 @@ pub fn draw_popup(
                             "ask_add_cal",
                             Rect::new(body_x + body_w - 158.0, py, 158.0, 22.0),
                             if *proposal_saved {
-                                "✓ Tersimpan di Calendar"
+                                "✓ Saved to Calendar"
                             } else {
-                                "+ Tambah ke Calendar"
+                                "+ Add to Calendar"
                             },
                             *proposal_saved,
                             Some(Color::rgb(56, 189, 248)),
@@ -1162,9 +1162,9 @@ pub fn draw_popup(
                         if let Some(cp) = active_interrupted {
                             let cy = notch_rect.bottom() - 12.0 - 24.0;
                             let hint = if cp.steps.is_empty() {
-                                "Konteks langkah sebelumnya tersimpan".to_string()
+                                "Previous step context saved".to_string()
                             } else {
-                                format!("{} langkah tersimpan — siap dilanjutkan", cp.steps.len())
+                                format!("{} steps saved — ready to resume", cp.steps.len())
                             };
                             d2d.draw_text(
                                 &hint,
@@ -1180,7 +1180,7 @@ pub fn draw_popup(
                                 hits,
                                 "ask_continue_btn",
                                 Rect::new(body_x + body_w - 100.0, cy, 100.0, 24.0),
-                                "↻ Lanjut",
+                                "↻ Resume",
                                 true,
                                 Some(Color::rgb(56, 189, 248)),
                                 input,
@@ -1318,7 +1318,7 @@ pub fn draw_popup(
                     "voice_to_ask",
                     kb_r,
                     CursorKind::Pointer,
-                    Some("Ketik perintah (Ask AI)".to_string()),
+                    Some("Type command (Ask AI)".to_string()),
                     input,
                 );
                 d2d.fill_circle(
@@ -1345,7 +1345,7 @@ pub fn draw_popup(
                     "voice_listen_stop",
                     stop_r,
                     CursorKind::Pointer,
-                    Some("Hentikan Live Voice (Esc)".to_string()),
+                    Some("Stop Live Voice (Esc)".to_string()),
                     input,
                 );
                 d2d.fill_circle(
@@ -1403,7 +1403,7 @@ pub fn draw_popup(
                     "voice_stop_close",
                     stop_r,
                     CursorKind::Pointer,
-                    Some((if done || err { "Tutup (Esc)" } else { "Hentikan (Esc)" }).to_string()),
+                    Some((if done || err { "Close (Esc)" } else { "Stop (Esc)" }).to_string()),
                     input,
                 );
                 d2d.fill_circle(
@@ -1525,7 +1525,7 @@ pub fn draw_popup(
                         }
                         StepProgress::Failed => {
                             d2d.draw_text(
-                                "× Gagal",
+                                "× Failed",
                                 Rect::new(pr.right() - status_w - 6.0, pr.y, status_w, pr.h),
                                 &TextStyle::default()
                                     .size(10.0)
@@ -1537,7 +1537,7 @@ pub fn draw_popup(
                         }
                         StepProgress::Pending => {
                             d2d.draw_text(
-                                "Menunggu",
+                                "Pending",
                                 Rect::new(pr.right() - status_w - 6.0, pr.y, status_w, pr.h),
                                 &TextStyle::default()
                                     .size(10.0)
@@ -1593,7 +1593,7 @@ pub fn draw_popup(
                     let (lbl, pill_w) = if transcribing {
                         ("Transcribing...", 128.0_f32)
                     } else if waiting_approval {
-                        ("Menunggu izin...", 138.0_f32)
+                        ("Waiting approval...", 138.0_f32)
                     } else if speaking {
                         ("Speaking...", 112.0_f32)
                     } else {
@@ -1657,7 +1657,7 @@ pub fn draw_popup(
                 "ws_download",
                 dl_r,
                 CursorKind::Pointer,
-                Some("Buka pengaturan unduhan model suara (CPU / CUDA)".to_string()),
+                Some("Open voice model download settings (CPU / CUDA)".to_string()),
                 input,
             );
             d2d.fill_rounded_rect(
@@ -1686,7 +1686,7 @@ pub fn draw_popup(
                 "ws_chat",
                 chat_r,
                 CursorKind::Pointer,
-                Some("Buka tab Chat AI".to_string()),
+                Some("Open Chat AI tab".to_string()),
                 input,
             );
             if ch.hovered {
@@ -1719,7 +1719,7 @@ pub fn draw_popup(
             let mid_x = comp_r.right() + 10.0;
             let mid_w = (btn_x - mid_x - 10.0).max(120.0);
             d2d.draw_text(
-                "MODEL SUARA WHISPER",
+                "WHISPER VOICE MODEL",
                 Rect::new(mid_x, top_y, mid_w, 13.0),
                 &TextStyle::default()
                     .size(9.0)
@@ -1729,7 +1729,7 @@ pub fn draw_popup(
                     .nowrap(),
             );
             d2d.draw_text(
-                "Model Suara Belum Terpasang",
+                "Voice Model Not Installed",
                 Rect::new(mid_x, top_y + 15.0, mid_w, 18.0),
                 &TextStyle::default()
                     .size(13.0)
@@ -1739,7 +1739,7 @@ pub fn draw_popup(
                     .ellipsis(),
             );
             d2d.draw_text(
-                "Pilih Download untuk pilih CPU/CUDA, atau Chat.",
+                "Click Download to choose CPU/CUDA, or Chat.",
                 Rect::new(mid_x, top_y + 35.0, mid_w, 32.0),
                 &TextStyle::default()
                     .size(11.0)
@@ -1790,7 +1790,7 @@ pub fn draw_popup(
                 Color::white(if dh.hovered { 0.36 } else { 0.20 }),
             );
             d2d.draw_text(
-                "Tolak",
+                "Deny",
                 deny_r,
                 &TextStyle::default()
                     .size(11.0)
@@ -1816,7 +1816,7 @@ pub fn draw_popup(
                 Color::white(if ah.hovered { 0.88 } else { 1.0 }),
             );
             d2d.draw_text(
-                "Izinkan",
+                "Allow",
                 allow_r,
                 &TextStyle::default()
                     .size(11.0)
@@ -1850,7 +1850,7 @@ pub fn draw_popup(
                 || req.id.starts_with("sb-local-");
             let (badge_lbl, badge_col) = approval_provider_badge(req, is_internal);
             d2d.draw_text(
-                "PERMINTAAN IZIN",
+                "APPROVAL REQUEST",
                 Rect::new(mid_x, top_y, 86.0, 14.0),
                 &TextStyle::default()
                     .size(8.8)
@@ -1878,7 +1878,7 @@ pub fn draw_popup(
                     .ellipsis(),
             );
             let title_txt = if req.title.is_empty() {
-                "Permintaan izin"
+                "Approval request"
             } else {
                 req.title.as_str()
             };
@@ -1995,7 +1995,7 @@ pub fn draw_popup(
                 12.5,
                 Color::white(0.55),
                 Color::white(0.10),
-                Some("Tutup"),
+                Some("Close"),
                 input,
             ) {
                 act.dismiss = true;
@@ -2003,7 +2003,7 @@ pub fn draw_popup(
             }
 
             let sub = if status_msg.is_empty() {
-                "Screenshot baru tertangkap"
+                "New screenshot captured"
             } else {
                 status_msg.as_str()
             };
@@ -2019,7 +2019,7 @@ pub fn draw_popup(
                 hits,
                 "cap_open",
                 Rect::new(rx, by, 54.0, 25.0),
-                "Buka",
+                "Open",
                 false,
                 None,
                 input,
@@ -2044,7 +2044,7 @@ pub fn draw_popup(
                 hits,
                 "cap_ocr",
                 Rect::new(rx + 126.0, by, 84.0, 25.0),
-                "Salin Teks",
+                "Copy Text",
                 false,
                 None,
                 input,
@@ -2058,29 +2058,29 @@ pub fn draw_popup(
                                 let trimmed = text.trim();
                                 if trimmed.is_empty() {
                                     ui.send(UiEvent::CaptureStatus(
-                                        "Tidak ada teks terdeteksi".to_string(),
+                                        "No text detected".to_string(),
                                     ));
                                 } else if clipboard::copy_text(trimmed) {
                                     ui.send(UiEvent::CaptureStatus(
-                                        "Teks disalin ke clipboard ✓".to_string(),
+                                        "Text copied to clipboard ✓".to_string(),
                                     ));
                                 } else {
                                     ui.send(UiEvent::CaptureStatus(
-                                        "Gagal menyalin teks".to_string(),
+                                        "Failed to copy text".to_string(),
                                     ));
                                 }
                             }
                             Err(_) => {
                                 ui.send(UiEvent::CaptureStatus(
-                                    "Gagal membaca teks gambar".to_string(),
+                                    "Failed to read image text".to_string(),
                                 ));
                             }
                         }
                     });
-                    *status_msg = "Mengekstrak teks OCR...".to_string();
+                    *status_msg = "Extracting OCR text...".to_string();
                 } else {
                     let _ = ocr::WinRtOcr::new();
-                    *status_msg = "OCR tidak tersedia".to_string();
+                    *status_msg = "OCR unavailable".to_string();
                 }
             }
             if draw_pill_btn(
@@ -2088,7 +2088,7 @@ pub fn draw_popup(
                 hits,
                 "cap_ask_ai",
                 Rect::new(rx + 216.0, by, 80.0, 25.0),
-                "Tanya AI",
+                "Ask AI",
                 true,
                 Some(accent),
                 input,
@@ -2105,7 +2105,7 @@ pub fn draw_popup(
                 13.0,
                 Color::rgb(239, 68, 68),
                 Color::rgba(239, 68, 68, 0.22),
-                Some("Hapus screenshot"),
+                Some("Delete screenshot"),
                 input,
             ) {
                 let _ = screenshot::discard_screenshot(path);
@@ -2340,7 +2340,7 @@ pub fn draw_popup(
             );
             let meta_w = (chip_r.x - (tx + 15.0) - 8.0).max(80.0);
             d2d.draw_text(
-                &format!("AGENT · {} MENIT LAGI", minutes_before),
+                &format!("AGENT · IN {} MIN", minutes_before),
                 Rect::new(tx + 15.0, area.y + 2.0, meta_w, 15.0),
                 &TextStyle::default()
                     .size(10.0)
@@ -2352,7 +2352,7 @@ pub fn draw_popup(
 
             let tw = (area.right() - tx).max(140.0);
             let title_disp = if title.trim().is_empty() {
-                "Agenda Kalender".to_string()
+                "Calendar Event".to_string()
             } else {
                 title.trim().to_string()
             };
@@ -2374,10 +2374,10 @@ pub fn draw_popup(
             };
             let note_trim = note_clean.trim();
             let sub_txt = if !note_trim.is_empty() {
-                format!("Pukul {} · {}", time_chip_txt, note_trim)
+                format!("At {} · {}", time_chip_txt, note_trim)
             } else {
                 format!(
-                    "Agenda kalendermu dimulai {} menit lagi ({}).",
+                    "Your calendar event starts in {} minutes ({}).",
                     minutes_before, time_chip_txt
                 )
             };
@@ -2562,7 +2562,7 @@ pub fn draw_popup(
                     .first()
                     .map(|i| i.placeholder.as_str())
                     .filter(|p| !p.is_empty())
-                    .unwrap_or("Tulis balasan cepat...");
+                    .unwrap_or("Write a quick reply...");
                 let ra = state.notif_reply_input.draw_styled(
                     d2d,
                     hits,
@@ -2585,7 +2585,7 @@ pub fn draw_popup(
                     hits,
                     "notif_reply_send",
                     Rect::new(inp_r.right() + 6.0, cap_y + 1.0, 62.0, 26.0),
-                    "Kirim",
+                    "Send",
                     true,
                     Some(Color::rgb(52, 211, 153)),
                     input,
@@ -2642,12 +2642,12 @@ pub fn draw_popup(
                         .await
                         .unwrap_or(false);
                         let msg = if pasted {
-                            "Balasan ditempel di chat — periksa lalu kirim manual."
+                            "Reply pasted in chat — review and send manually."
                         } else {
-                            "Chat dibuka. Balasan tidak terkirim otomatis — ketik ulang di chat."
+                            "Chat opened. Auto-reply failed — type your message in chat."
                         };
                         ui_tx.send(crate::events::UiEvent::ConvoAiDoneNotification {
-                            title: "Balasan WhatsApp".to_string(),
+                            title: "WhatsApp Reply".to_string(),
                             body: msg.to_string(),
                         });
                         let _ = body_txt;
@@ -2792,7 +2792,7 @@ pub fn draw_popup(
                 11.0,
                 Color::white(0.45),
                 Color::white(0.10),
-                Some("Tutup"),
+                Some("Close"),
                 input,
             ) {
                 act.dismiss = true;
@@ -2888,7 +2888,7 @@ pub fn draw_popup(
                 11.0,
                 Color::white(0.45),
                 Color::white(0.10),
-                Some("Tutup"),
+                Some("Close"),
                 input,
             ) {
                 act.dismiss = true;
@@ -3130,15 +3130,15 @@ mod tests {
 
         assert_eq!(
             notif_primary_action_label("WhatsApp", "web.whatsapp.com", "Budi", "Panggilan suara masuk", false),
-            "Buka"
+            "Open"
         );
         assert_eq!(
             notif_primary_action_label("WhatsApp", "web.whatsapp.com", "Budi", "Halo lagi apa?", false),
-            "Balas"
+            "Reply"
         );
         assert_eq!(
             notif_primary_action_label("ZapFast", "", "Budi", "Sticker", false),
-            "Balas"
+            "Reply"
         );
     }
 

@@ -67,7 +67,7 @@ fn monogram_color(name: &str) -> Color {
 fn fmt_time(ms: i64, is_24h: bool) -> String {
     let diff_s = ((now_unix_ms() - ms) / 1000).max(0);
     if diff_s < 60 {
-        return "baru".to_string();
+        return "now".to_string();
     }
     if diff_s < 3600 {
         return format!("{}m", diff_s / 60);
@@ -78,7 +78,7 @@ fn fmt_time(ms: i64, is_24h: bool) -> String {
         if local.date_naive() == today {
             crate::state::format_time_local(&local, is_24h)
         } else if (today - local.date_naive()).num_days() == 1 {
-            "Kemarin".to_string()
+            "Yesterday".to_string()
         } else {
             local.format("%d/%m").to_string()
         }
@@ -108,7 +108,7 @@ pub fn draw_notifs(
         hits,
         "notifs_dnd",
         Rect::new(hdr.x, hdr.y, 112.0, 22.0),
-        if settings.dnd { "DND Aktif" } else { "Jangan Ganggu" },
+        if settings.dnd { "DND On" } else { "Do Not Disturb" },
         settings.dnd,
         Some(Color::rgb(239, 68, 68)),
         input,
@@ -124,7 +124,7 @@ pub fn draw_notifs(
             hits,
             "notifs_read_all",
             Rect::new(hdr.right() - 108.0, hdr.y, 78.0, 22.0),
-            "Baca semua",
+            "Mark all read",
             false,
             None,
             input,
@@ -153,7 +153,7 @@ pub fn draw_notifs(
             13.0,
             Color::white(0.55),
             Color::rgba(239, 68, 68, 0.22),
-            Some("Bersihkan semua notifikasi"),
+            Some("Clear all notifications"),
             input,
         )
     {
@@ -169,7 +169,7 @@ pub fn draw_notifs(
 
     if notifs.is_empty() {
         d2d.draw_text(
-            "Belum ada notifikasi",
+            "No notifications yet",
             inner,
             &TextStyle::default()
                 .size(12.0)
@@ -282,7 +282,7 @@ pub fn draw_notifs(
                 input,
             ) {
                 acted = true;
-                if primary_lbl == "Balas" && !n.inputs.is_empty() {
+                if primary_lbl == "Reply" && !n.inputs.is_empty() {
                     if state.replying_idx == Some(idx) {
                         state.replying_idx = None;
                     } else {
@@ -324,7 +324,7 @@ pub fn draw_notifs(
                 10.5,
                 Color::white(if row_hovered { 0.75 } else { 0.42 }),
                 Color::rgba(239, 68, 68, 0.25),
-                Some("Hapus"),
+                Some("Delete"),
                 input,
             ) {
                 acted = true;
@@ -357,7 +357,7 @@ pub fn draw_notifs(
                     hits,
                     &format!("notif_tab_reply_{}", idx),
                     r_inp,
-                    "Ketik balasan...",
+                    "Type a reply...",
                     false,
                     Some(
                         TextStyle::default()
@@ -374,7 +374,7 @@ pub fn draw_notifs(
                     hits,
                     &format!("notif_tab_send_{}", idx),
                     Rect::new(r_inp.right() + 6.0, r_inp.y + 1.0, 56.0, 24.0),
-                    "Kirim",
+                    "Send",
                     true,
                     Some(Color::rgb(52, 211, 153)),
                     input,
@@ -422,12 +422,12 @@ pub fn draw_notifs(
                         .await
                         .unwrap_or(false);
                         let msg = if pasted {
-                            "Balasan ditempel di chat — periksa lalu kirim manual."
+                            "Reply pasted in chat — review and send manually."
                         } else {
-                            "Chat dibuka. Balasan tidak terkirim otomatis — ketik ulang di chat."
+                            "Chat opened. Reply was not sent automatically — retype in chat."
                         };
                         ui_tx.send(crate::events::UiEvent::ConvoAiDoneNotification {
-                            title: "Balasan WhatsApp".to_string(),
+                            title: "WhatsApp Reply".to_string(),
                             body: msg.to_string(),
                         });
                     });

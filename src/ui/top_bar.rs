@@ -160,7 +160,7 @@ pub fn draw_top_bar(
         if set_act { Color::white(0.95) } else { Color::white(0.48) },
         Color::white(0.09),
         Some(if has_update {
-            "Settings (Update SelaBar tersedia!)"
+            "Settings (SelaBar update available!)"
         } else {
             "Settings"
         }),
@@ -192,7 +192,7 @@ pub fn draw_top_bar(
         13.0,
         if pinned { Color::white(0.96) } else { Color::white(0.48) },
         Color::white(0.09),
-        Some(if pinned { "Lepas pin" } else { "Pin notch terbuka" }),
+        Some(if pinned { "Unpin" } else { "Pin notch open" }),
         input,
     ) {
         act.toggle_pin = true;
@@ -212,9 +212,9 @@ pub fn draw_top_bar(
         bell_btn,
         CursorKind::Pointer,
         Some(if dnd {
-            "Notifikasi (DND aktif — klik kanan matikan)".to_string()
+            "Notifications (DND on — right-click to turn off)".to_string()
         } else {
-            "Notifikasi (klik kanan untuk DND)".to_string()
+            "Notifications (right-click for DND)".to_string()
         }),
         input,
     );
@@ -267,7 +267,7 @@ pub fn draw_top_bar(
                 "tb_active_call_end",
                 pr,
                 CursorKind::Pointer,
-                Some("Panggilan aktif — klik untuk hentikan mode telepon".to_string()),
+                Some("Active call — click to stop call mode".to_string()),
                 input,
             );
             let fill = if ch.hovered {
@@ -553,9 +553,9 @@ pub fn draw_island_bottom_bar(
             bell_btn,
             CursorKind::Pointer,
             Some(if dnd {
-                "Notifikasi (DND aktif — klik kanan matikan)".to_string()
+                "Notifications (DND on — right-click to turn off)".to_string()
             } else {
-                "Notifikasi (klik kanan untuk DND)".to_string()
+                "Notifications (right-click for DND)".to_string()
             }),
             input,
         );
@@ -606,7 +606,7 @@ pub fn draw_island_bottom_bar(
             12.5,
             Color::white((if pinned { 0.96 } else { 0.52 }) * icon_alpha),
             Color::white(0.10 * icon_alpha),
-            Some(if pinned { "Lepas pin" } else { "Pin island terbuka" }),
+            Some(if pinned { "Unpin" } else { "Pin island open" }),
             input,
         ) {
             act.toggle_pin = true;
@@ -629,7 +629,7 @@ pub fn draw_island_bottom_bar(
             Color::white((if set_act { 0.96 } else { 0.52 }) * icon_alpha),
             Color::white(0.10 * icon_alpha),
             Some(if has_update {
-                "Settings (Update SelaBar tersedia!)"
+                "Settings (SelaBar update available!)"
             } else {
                 "Settings"
             }),

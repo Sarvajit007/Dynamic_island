@@ -155,7 +155,7 @@ impl CompanionRenderer {
             id,
             rect,
             CursorKind::Pointer,
-            Some("Klik untuk ganti maskot".to_string()),
+            Some("Click to switch mascot".to_string()),
             input,
         );
         if hit.clicked {

@@ -4691,7 +4691,7 @@ pub async fn search_files(query: &str, hint: Option<&str>) -> Value {
             roots.push(std::path::PathBuf::from(format!(r"{}\Desktop", onedrive)));
         }
         _ => {
-            for sub in ["Desktop", "Documents", "Downloads"] {
+            for sub in ["Desktop", "Documents", "Downloads", "Pictures"] {
                 roots.push(std::path::PathBuf::from(format!(r"{}\{}", user_profile, sub)));
                 roots.push(std::path::PathBuf::from(format!(r"{}\{}", onedrive, sub)));
             }
@@ -4703,8 +4703,26 @@ pub async fn search_files(query: &str, hint: Option<&str>) -> Value {
         if found.is_empty() && !has_hint {
             let d_drive = std::path::PathBuf::from(r"D:\");
             if d_drive.exists() {
-                found = search_files_in_roots(&[d_drive], &q, 3, 1500);
+                found = search_files_in_roots(&[d_drive], &q, 4, 2500);
             }
+        }
+        if found.is_empty() {
+            // Soft fallback when multi-token exact match finds nothing: retry per distinctive token.
+            let mut merged: Vec<Value> = Vec::new();
+            let mut seen_paths = std::collections::HashSet::new();
+            for tok in q.split_whitespace().filter(|t| t.len() >= 2) {
+                for item in search_files_in_roots(&roots, tok, 4, 2000) {
+                    if let Some(p) = item.get("path").and_then(|v| v.as_str()) {
+                        if seen_paths.insert(p.to_lowercase()) {
+                            merged.push(item);
+                        }
+                    }
+                }
+                if merged.len() >= 15 {
+                    break;
+                }
+            }
+            found = merged;
         }
         found
     })
@@ -4712,6 +4730,231 @@ pub async fn search_files(query: &str, hint: Option<&str>) -> Value {
     .unwrap_or_default();
 
     json!(hits)
+}
+
+fn is_sensitive_read_path(path: &Path) -> bool {
+    let low = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if fname == ".env"
+        || fname.starts_with(".env.")
+        || fname == "store.json"
+        || fname == "auth.json"
+        || fname == ".credentials.json"
+        || fname == "credentials.json"
+        || fname == "id_rsa"
+        || fname == "id_ed25519"
+        || fname == "cookies"
+        || fname == "login data"
+        || fname == "local state"
+    {
+        return true;
+    }
+    if fname.ends_with(".pem")
+        || fname.ends_with(".key")
+        || fname.ends_with(".pfx")
+        || fname.ends_with(".p12")
+    {
+        return true;
+    }
+    low.contains("\\.ssh\\") || low.contains("\\selabar\\store.json")
+}
+
+fn decode_basic_xml_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn extract_docx_document_xml(zip_bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+
+    // Locate End of Central Directory (PK\x05\x06) near tail
+    let search_start = zip_bytes.len().saturating_sub(65_557);
+    let eocd_pos = (search_start..=zip_bytes.len().saturating_sub(22))
+        .rev()
+        .find(|&i| &zip_bytes[i..i + 4] == b"PK\x05\x06")
+        .ok_or_else(|| "file .docx bukan arsip ZIP yang valid".to_string())?;
+
+    let cd_offset = u32::from_le_bytes([
+        zip_bytes[eocd_pos + 16],
+        zip_bytes[eocd_pos + 17],
+        zip_bytes[eocd_pos + 18],
+        zip_bytes[eocd_pos + 19],
+    ]) as usize;
+    let cd_size = u32::from_le_bytes([
+        zip_bytes[eocd_pos + 12],
+        zip_bytes[eocd_pos + 13],
+        zip_bytes[eocd_pos + 14],
+        zip_bytes[eocd_pos + 15],
+    ]) as usize;
+
+    let cd_end = cd_offset
+        .checked_add(cd_size)
+        .filter(|&e| e <= zip_bytes.len())
+        .ok_or_else(|| "central directory ZIP rusak".to_string())?;
+
+    let mut pos = cd_offset;
+    while pos + 46 <= cd_end {
+        if &zip_bytes[pos..pos + 4] != b"PK\x01\x02" {
+            break;
+        }
+        let method = u16::from_le_bytes([zip_bytes[pos + 10], zip_bytes[pos + 11]]);
+        let comp_size = u32::from_le_bytes([
+            zip_bytes[pos + 20],
+            zip_bytes[pos + 21],
+            zip_bytes[pos + 22],
+            zip_bytes[pos + 23],
+        ]) as usize;
+        let uncomp_size = u32::from_le_bytes([
+            zip_bytes[pos + 24],
+            zip_bytes[pos + 25],
+            zip_bytes[pos + 26],
+            zip_bytes[pos + 27],
+        ]) as usize;
+        let name_len = u16::from_le_bytes([zip_bytes[pos + 28], zip_bytes[pos + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([zip_bytes[pos + 30], zip_bytes[pos + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([zip_bytes[pos + 32], zip_bytes[pos + 33]]) as usize;
+        let lfh_offset = u32::from_le_bytes([
+            zip_bytes[pos + 42],
+            zip_bytes[pos + 43],
+            zip_bytes[pos + 44],
+            zip_bytes[pos + 45],
+        ]) as usize;
+
+        let name_start = pos + 46;
+        let name_end = name_start + name_len;
+        if name_end > cd_end {
+            break;
+        }
+        let entry_name = String::from_utf8_lossy(&zip_bytes[name_start..name_end]);
+        if entry_name == "word/document.xml" {
+            if lfh_offset + 30 > zip_bytes.len() || &zip_bytes[lfh_offset..lfh_offset + 4] != b"PK\x03\x04" {
+                return Err("header word/document.xml tidak valid".to_string());
+            }
+            if uncomp_size > 4 * 1024 * 1024 {
+                return Err("ukuran word/document.xml terlalu besar".to_string());
+            }
+            let l_name_len =
+                u16::from_le_bytes([zip_bytes[lfh_offset + 26], zip_bytes[lfh_offset + 27]]) as usize;
+            let l_extra_len =
+                u16::from_le_bytes([zip_bytes[lfh_offset + 28], zip_bytes[lfh_offset + 29]]) as usize;
+            let data_start = lfh_offset + 30 + l_name_len + l_extra_len;
+            let data_end = data_start
+                .checked_add(comp_size)
+                .filter(|&e| e <= zip_bytes.len())
+                .ok_or_else(|| "rentang data word/document.xml tidak valid".to_string())?;
+            let raw_slice = &zip_bytes[data_start..data_end];
+            let xml_bytes = match method {
+                0 => raw_slice.to_vec(),
+                8 => {
+                    let dec = flate2::read::DeflateDecoder::new(raw_slice);
+                    let mut out = Vec::new();
+                    dec.take((4 * 1024 * 1024 + 1) as u64)
+                        .read_to_end(&mut out)
+                        .map_err(|e| format!("gagal dekompresi docx: {}", e))?;
+                    if out.len() > 4 * 1024 * 1024 {
+                        return Err("ukuran hasil dekompresi docx melebihi batas".to_string());
+                    }
+                    out
+                }
+                _ => return Err(format!("metode kompresi ZIP {} tidak didukung", method)),
+            };
+            let xml = String::from_utf8_lossy(&xml_bytes)
+                .replace("</w:p>", "\n")
+                .replace("</w:tr>", "\n")
+                .replace("<w:tab/>", "\t");
+            let mut plain = String::with_capacity(xml.len() / 2);
+            let mut in_tag = false;
+            for ch in xml.chars() {
+                match ch {
+                    '<' => in_tag = true,
+                    '>' => in_tag = false,
+                    _ if !in_tag => plain.push(ch),
+                    _ => {}
+                }
+            }
+            let cleaned: Vec<&str> = plain
+                .lines()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .collect();
+            return Ok(decode_basic_xml_entities(&cleaned.join("\n")));
+        }
+
+        pos = name_end + extra_len + comment_len;
+    }
+    Err("word/document.xml tidak ditemukan di file .docx".to_string())
+}
+
+pub fn read_local_file_text(path_str: &str, max_chars: usize) -> Result<String, String> {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        return Err("path file kosong".to_string());
+    }
+    if trimmed.starts_with(r"\\.\") || trimmed.to_lowercase().contains(r"\\?\pipe\") {
+        return Err("path perangkat tidak diizinkan".to_string());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_file() {
+        return Err(format!("file tidak ditemukan: {}", trimmed));
+    }
+    if is_sensitive_read_path(path) {
+        return Err("akses ke file kredensial/rahasia ditolak".to_string());
+    }
+
+    let meta = path
+        .metadata()
+        .map_err(|e| format!("gagal membaca metadata file: {}", e))?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let raw_text = if ext == "docx" {
+        if meta.len() > 10 * 1024 * 1024 {
+            return Err("file .docx terlalu besar (>10 MB)".to_string());
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("gagal membaca .docx: {}", e))?;
+        extract_docx_document_xml(&bytes)?
+    } else {
+        if meta.len() > 512 * 1024 {
+            use std::io::Read;
+            let mut f = std::fs::File::open(path).map_err(|e| format!("gagal membuka file: {}", e))?;
+            let mut buf = vec![0u8; 512 * 1024];
+            let n = f.read(&mut buf).map_err(|e| format!("gagal membaca file: {}", e))?;
+            buf.truncate(n);
+            String::from_utf8_lossy(&buf).into_owned()
+        } else {
+            let bytes = std::fs::read(path).map_err(|e| format!("gagal membaca file: {}", e))?;
+            if bytes.iter().take(512).filter(|&&b| b == 0).count() > 4 {
+                return Err("file biner tidak dapat dibaca sebagai teks".to_string());
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    };
+
+    let limit = if max_chars == 0 {
+        6000
+    } else {
+        max_chars.clamp(500, 12_000)
+    };
+    let total_chars = raw_text.chars().count();
+    if total_chars > limit {
+        let head: String = raw_text.chars().take(limit).collect();
+        Ok(format!(
+            "{}\n\n...(terpotong, menampilkan {} dari {} karakter)",
+            head, limit, total_chars
+        ))
+    } else {
+        Ok(raw_text)
+    }
 }
 
 pub fn describe_file(path_str: &str) -> Option<crate::state::FileCardInfo> {
@@ -6437,5 +6680,86 @@ mod tests {
                 norm
             );
         }
+    }
+
+    #[test]
+    fn read_local_file_text_reads_txt_docx_and_blocks_secrets() {
+        use flate2::write::DeflateEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let dir = std::env::temp_dir().join(format!("selabar_read_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // 1. Plain text works
+        let txt_path = dir.join("notes.txt");
+        std::fs::write(&txt_path, "Halo SelaBar\nBaris kedua").unwrap();
+        let got_txt = read_local_file_text(txt_path.to_str().unwrap(), 2000).unwrap();
+        assert!(got_txt.contains("Halo SelaBar"));
+        assert!(got_txt.contains("Baris kedua"));
+
+        // 2. Sensitive paths blocked
+        let env_path = dir.join(".env");
+        std::fs::write(&env_path, "SECRET=123").unwrap();
+        assert!(read_local_file_text(env_path.to_str().unwrap(), 2000).is_err());
+
+        // 3. Minimal deflated ZIP (.docx) with word/document.xml works
+        let xml = b"<w:document><w:body><w:p><w:r><w:t>CV Zacky</w:t></w:r></w:p><w:p><w:r><w:t>Rust Developer</w:t></w:r></w:p></w:body></w:document>";
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(xml).unwrap();
+        let comp = enc.finish().unwrap();
+        let name = b"word/document.xml";
+
+        let mut zip = Vec::new();
+        // Local file header
+        zip.extend_from_slice(b"PK\x03\x04");
+        zip.extend_from_slice(&20u16.to_le_bytes()); // ver
+        zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+        zip.extend_from_slice(&8u16.to_le_bytes()); // method = deflate
+        zip.extend_from_slice(&0u32.to_le_bytes()); // mtime/mdate
+        zip.extend_from_slice(&0u32.to_le_bytes()); // crc
+        zip.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(&comp);
+
+        let cd_offset = zip.len() as u32;
+        zip.extend_from_slice(b"PK\x01\x02");
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&8u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes()); // lfh_offset = 0
+        zip.extend_from_slice(name);
+        let cd_size = (zip.len() as u32) - cd_offset;
+
+        // EOCD
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&cd_size.to_le_bytes());
+        zip.extend_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let docx_path = dir.join("cv.docx");
+        std::fs::write(&docx_path, &zip).unwrap();
+        let got_docx = read_local_file_text(docx_path.to_str().unwrap(), 2000).unwrap();
+        assert!(got_docx.contains("CV Zacky"));
+        assert!(got_docx.contains("Rust Developer"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

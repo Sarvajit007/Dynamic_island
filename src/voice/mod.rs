@@ -73,7 +73,7 @@ impl VoiceManager {
         self.tts
             .as_ref()
             .map(|t| t.active_voice_label())
-            .unwrap_or_else(|| "Tidak ada suara sistem".to_string())
+            .unwrap_or_else(|| "No system voice available".to_string())
     }
 
     pub fn has_indonesian_voice(&self) -> bool {
@@ -399,7 +399,7 @@ impl VoiceManager {
             if peak < 0.0005 {
                 ui_c.send(UiEvent::VoiceMicTestResult {
                     ok: false,
-                    text: "Suara terlalu pelan / tidak terdengar".to_string(),
+                    text: "Audio too quiet / not audible".to_string(),
                 });
                 return;
             }
@@ -407,7 +407,7 @@ impl VoiceManager {
                 Ok((txt, _)) => ui_c.send(UiEvent::VoiceMicTestResult {
                     ok: true,
                     text: if txt.is_empty() {
-                        "(tidak ada teks)".to_string()
+                        "(no text)".to_string()
                     } else {
                         txt
                     },

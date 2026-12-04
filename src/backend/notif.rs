@@ -1,10 +1,118 @@
 use crate::events::{NotifPayload, ToastAction, ToastInput, UiEvent, UiSender};
 use rusqlite::{Connection, OpenFlags};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_TOAST_AGE_TICKS: i64 = 90 * 10_000_000;
+const DEDUP_HISTORY_CAP: usize = 2000;
+
+pub fn now_windows_filetime() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| (d.as_secs() as i64 + 11_644_473_600) * 10_000_000)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Default)]
+pub struct ToastDeduper {
+    seeded: bool,
+    active_keys: HashSet<String>,
+    ever_seen_keys: HashSet<String>,
+    key_order: VecDeque<String>,
+    ever_seen_ids: HashSet<i64>,
+    id_order: VecDeque<i64>,
+    high_water_at: i64,
+}
+
+impl ToastDeduper {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn remember(&mut self, id: i64, key: &str, stamped: i64) {
+        if self.ever_seen_keys.insert(key.to_string()) {
+            self.key_order.push_back(key.to_string());
+            while self.key_order.len() > DEDUP_HISTORY_CAP {
+                if let Some(old) = self.key_order.pop_front() {
+                    self.ever_seen_keys.remove(&old);
+                }
+            }
+        }
+        if self.ever_seen_ids.insert(id) {
+            self.id_order.push_back(id);
+            while self.id_order.len() > DEDUP_HISTORY_CAP {
+                if let Some(old) = self.id_order.pop_front() {
+                    self.ever_seen_ids.remove(&old);
+                }
+            }
+        }
+        if stamped > self.high_water_at {
+            self.high_water_at = stamped;
+        }
+    }
+
+    /// Evaluates a top-N snapshot of `(id, arrival_time_str)` rows from Windows `wpndatabase.db`.
+    /// Returns `(removed_ids, accepted_indices)` so stale or previously shown/read toasts never re-fire
+    /// even when they slide out of and back into the `LIMIT 20` query window or get their timestamp refreshed.
+    pub fn process_batch<'a>(
+        &mut self,
+        rows: &[(i64, &'a str)],
+        now_filetime: i64,
+    ) -> (Vec<String>, Vec<usize>) {
+        let mut current_keys: HashSet<String> = HashSet::with_capacity(rows.len());
+        let mut parsed: Vec<(usize, i64, String, i64)> = Vec::with_capacity(rows.len());
+
+        for (idx, (id, at_str)) in rows.iter().enumerate() {
+            let key = format!("{}@{}", id, at_str);
+            let stamped = at_str.trim().parse::<i64>().unwrap_or(0);
+            current_keys.insert(key.clone());
+            parsed.push((idx, *id, key, stamped));
+        }
+
+        if !self.seeded {
+            self.seeded = true;
+            if now_filetime > self.high_water_at {
+                self.high_water_at = now_filetime;
+            }
+            for (_, id, key, stamped) in parsed {
+                self.remember(id, &key, stamped);
+            }
+            self.active_keys = current_keys;
+            return (Vec::new(), Vec::new());
+        }
+
+        let mut removed_ids = Vec::new();
+        for old in self.active_keys.difference(&current_keys) {
+            if let Some(old_id) = old.split('@').next() {
+                if !old_id.is_empty() {
+                    removed_ids.push(old_id.to_string());
+                }
+            }
+        }
+
+        let mut accepted_indices = Vec::new();
+        let cutoff_high = self.high_water_at;
+        for (idx, id, key, stamped) in &parsed {
+            let unseen = !self.ever_seen_keys.contains(key) && !self.ever_seen_ids.contains(id);
+            let newer_than_seen = *stamped > cutoff_high;
+            let fresh_enough = now_filetime == 0
+                || *stamped == 0
+                || now_filetime.saturating_sub(*stamped) <= MAX_TOAST_AGE_TICKS;
+            if unseen && newer_than_seen && fresh_enough {
+                accepted_indices.push(*idx);
+            }
+        }
+
+        for (_, id, key, stamped) in parsed {
+            self.remember(id, &key, stamped);
+        }
+        self.active_keys = current_keys;
+        (removed_ids, accepted_indices)
+    }
+}
 
 fn file_sig(path: &Path) -> Option<(u64, u128)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -54,15 +162,14 @@ impl NotificationWatcher {
             }
 
             let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
-            let mut seen: Option<HashSet<String>> = None;
-            let mut seed_max_at: i64 = 0;
+            let mut deduper = ToastDeduper::new();
             let mut last_db_sig = None;
 
             while running.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(1000));
 
                 let cur_sig = wpndb_signature(&db_path, &wal_path);
-                if seen.is_some() && cur_sig.is_some() && cur_sig == last_db_sig {
+                if deduper.seeded && cur_sig.is_some() && cur_sig == last_db_sig {
                     continue;
                 }
 
@@ -111,41 +218,17 @@ impl NotificationWatcher {
                     Err(_) => continue,
                 };
 
-                let current_keys: HashSet<String> =
-                    toasts.iter().map(|t| format!("{}@{}", t.id, t.at2)).collect();
+                let batch_rows: Vec<(i64, &str)> =
+                    toasts.iter().map(|t| (t.id, t.at2.as_str())).collect();
+                let (removed_ids, accepted_indices) =
+                    deduper.process_batch(&batch_rows, now_windows_filetime());
 
-                let mut new_toasts: Vec<&RawToast> = Vec::new();
-                match seen.as_mut() {
-                    None => {
-                        for t in &toasts {
-                            if let Ok(v) = t.at2.trim().parse::<i64>() {
-                                if v > seed_max_at {
-                                    seed_max_at = v;
-                                }
-                            }
-                        }
-                        seen = Some(current_keys);
-                    }
-                    Some(seen_set) => {
-                        for old in seen_set.difference(&current_keys) {
-                            if let Some(old_id) = old.split('@').next() {
-                                if !old_id.is_empty() {
-                                    ui.send(UiEvent::NotifRemoved(old_id.to_string()));
-                                }
-                            }
-                        }
-                        for t in &toasts {
-                            let key = format!("{}@{}", t.id, t.at2);
-                            if !seen_set.contains(&key) {
-                                let stamped = t.at2.trim().parse::<i64>().unwrap_or(0);
-                                if stamped == 0 || stamped > seed_max_at {
-                                    new_toasts.push(t);
-                                }
-                            }
-                        }
-                        *seen_set = current_keys;
-                    }
+                for old_id in removed_ids {
+                    ui.send(UiEvent::NotifRemoved(old_id));
                 }
+
+                let mut new_toasts: Vec<&RawToast> =
+                    accepted_indices.into_iter().map(|i| &toasts[i]).collect();
 
                 if new_toasts.is_empty() {
                     continue;
@@ -743,5 +826,46 @@ mod tests {
         assert_eq!(payload.raw_app, "me.paolino.zapfast");
         assert_eq!(payload.logo, "C:/Users/Demo/My Avatar.jpg");
         assert_eq!(normalize_logo_path(""), "");
+    }
+
+    #[test]
+    fn toast_deduper_blocks_sliding_window_stale_and_updated_id_replays() {
+        let mut deduper = ToastDeduper::new();
+        let base: i64 = 134_000_000_000_000_000;
+        let t1 = (base - 20_000_000).to_string(); // 2s ago
+        let now = base;
+
+        // 1. Startup seed: existing toast #100 should never fire
+        let (rem0, acc0) = deduper.process_batch(&[(100, t1.as_str())], now);
+        assert!(rem0.is_empty());
+        assert!(acc0.is_empty());
+
+        // 2. Genuine new toast #101 arrives shortly after -> fires once
+        let t2 = (base + 50_000_000).to_string(); // +5s
+        let (_, acc1) = deduper.process_batch(&[(101, t2.as_str()), (100, t1.as_str())], base + 60_000_000);
+        assert_eq!(acc1, vec![0]);
+
+        // 3. Toast #101 temporarily falls out of LIMIT 20 window
+        let t_other = (base + 40_000_000).to_string();
+        let (rem2, acc2) = deduper.process_batch(&[(99, t_other.as_str())], base + 70_000_000);
+        assert_eq!(rem2.len(), 2); // 101 and 100 left active window
+        assert!(acc2.is_empty());
+
+        // 4. Old toast #101 slides back into LIMIT 20 window OR comes back with refreshed timestamp -> MUST NOT re-fire!
+        let t2_refreshed = (base + 80_000_000).to_string();
+        let (_, acc3) = deduper.process_batch(&[(101, t2.as_str())], base + 85_000_000);
+        assert!(acc3.is_empty(), "same key sliding back must not re-fire");
+        let (_, acc4) = deduper.process_batch(&[(101, t2_refreshed.as_str())], base + 90_000_000);
+        assert!(acc4.is_empty(), "same toast id with updated timestamp must not re-fire");
+
+        // 5. Stale old notification (>90s older than now_filetime) with unseen id -> MUST NOT fire
+        let t_stale = (base + 90_000_000 - 120 * 10_000_000).to_string();
+        let (_, acc5) = deduper.process_batch(&[(102, t_stale.as_str())], base + 100_000_000);
+        assert!(acc5.is_empty(), "stale >90s toast must not fire");
+
+        // 6. Truly fresh notification #103 -> fires
+        let t_fresh = (base + 110_000_000).to_string();
+        let (_, acc6) = deduper.process_batch(&[(103, t_fresh.as_str())], base + 115_000_000);
+        assert_eq!(acc6, vec![0]);
     }
 }

@@ -1,8 +1,9 @@
+use crate::backend::ai_usage;
 use crate::backend::display;
 use crate::backend::store::StoreManager;
 use crate::backend::system;
 use crate::backend::updater::{self, UpdateReleaseInfo};
-use crate::events::{DisplayInfo, HwndHandle, UiEvent, UiSender};
+use crate::events::{AiLimitItem, DisplayInfo, HwndHandle, UiEvent, UiSender};
 use crate::logic::router;
 use crate::state::{avatar_hex, Settings};
 use crate::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
@@ -150,6 +151,7 @@ pub fn draw_settings(
     settings: &Settings,
     custom_photo: &str,
     accent: Color,
+    ai_limits: &[AiLimitItem],
     hotkey_failures: &[String],
     state: &mut SettingsTabState,
     comp_renderer: &mut crate::ui::companion::CompanionRenderer,
@@ -242,7 +244,7 @@ pub fn draw_settings(
         "set_github",
         ver_r,
         CursorKind::Pointer,
-        Some("Buka repo GitHub SelaBar (github.com/kyyyyraa/SelaBar)".to_string()),
+        Some("Open SelaBar GitHub repository (github.com/kyyyyraa/SelaBar)".to_string()),
         input,
     );
     if ver_h.hovered {
@@ -302,15 +304,15 @@ pub fn draw_settings(
 
     match state.section {
         SettingsSection::Notch => {
-            y = group_label(d2d, inner.x, y, w, "Tampilan & Jam");
+            y = group_label(d2d, inner.x, y, w, "Appearance & Clock");
             draw_card_box(d2d, Rect::new(inner.x, y, w, 136.0));
             d2d.draw_text(
-                "Bentuk Bar",
+                "Bar Shape",
                 Rect::new(inner.x + 12.0, y + 6.0, 190.0, 18.0),
                 &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
             );
             d2d.draw_text(
-                "Notch menempel atas · Island melayang + tab bawah",
+                "Notch sticks to top · Floating Island + bottom tabs",
                 Rect::new(inner.x + 12.0, y + 25.0, (w - 186.0).max(120.0), 16.0),
                 &TextStyle::default().size(10.0).color(Color::white(0.48)).vcenter().ellipsis(),
             );
@@ -336,7 +338,7 @@ pub fn draw_settings(
                 Color::white(0.06),
             );
             d2d.draw_text(
-                "Ukuran Notch",
+                "Notch Size",
                 Rect::new(inner.x + 12.0, y, 130.0, 40.0),
                 &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
             );
@@ -345,7 +347,7 @@ pub fn draw_settings(
                 hits,
                 "set_notch_size",
                 Rect::new(inner.x + w - 208.0, y + 7.0, 196.0, 26.0),
-                &[("small", "Kecil"), ("default", "Normal"), ("large", "Besar")],
+                &[("small", "Small"), ("default", "Normal"), ("large", "Large")],
                 &settings.notch_size,
                 None,
                 input,
@@ -369,12 +371,12 @@ pub fn draw_settings(
                 Color::white(0.06),
             );
             d2d.draw_text(
-                "Format Jam",
+                "Clock Format",
                 Rect::new(inner.x + 12.0, y + 6.0, 190.0, 18.0),
                 &TextStyle::default().size(12.0).medium().color(Color::white(0.92)).vcenter(),
             );
             d2d.draw_text(
-                "24 Jam (21:30) · 12 Jam (9:30 PM)",
+                "24-Hour (21:30) · 12-Hour (9:30 PM)",
                 Rect::new(inner.x + 12.0, y + 25.0, (w - 196.0).max(120.0), 16.0),
                 &TextStyle::default().size(10.0).color(Color::white(0.48)).vcenter().ellipsis(),
             );
@@ -383,7 +385,7 @@ pub fn draw_settings(
                 hits,
                 "set_time_format",
                 Rect::new(inner.x + w - 172.0, y + 11.0, 160.0, 26.0),
-                &[("24h", "24 Jam"), ("12h", "12 Jam")],
+                &[("24h", "24h"), ("12h", "12h")],
                 &settings.time_format,
                 None,
                 input,
@@ -409,7 +411,7 @@ pub fn draw_settings(
                     "aiu",
                     "showAiUsage",
                     "AI usage",
-                    Some("Claude and Codex limits"),
+                    Some("Claude, Codex & Antigravity (AGY)"),
                     settings.show_ai_usage,
                 ),
             ];
@@ -440,6 +442,101 @@ pub fn draw_settings(
                     patch_bool(store, ui, key, v);
                 }
                 y += rh;
+            }
+            y += 14.0;
+
+            d2d.draw_text(
+                "AI CLI Usage (Local)",
+                Rect::new(inner.x + 2.0, y, w - 76.0, 16.0),
+                &TextStyle::default().size(11.0).medium().color(Color::white(0.45)),
+            );
+            if draw_pill_btn(
+                d2d,
+                hits,
+                "set_ai_usage_refresh",
+                Rect::new(inner.x + w - 72.0, y - 2.0, 72.0, 20.0),
+                "Refresh",
+                false,
+                None,
+                input,
+            ) {
+                let u = ui.clone();
+                rt.spawn(async move {
+                    let items = ai_usage::collect_ai_usage_fresh().await;
+                    u.send(UiEvent::AiLimitsUpdated(items));
+                });
+            }
+            y += 22.0;
+
+            let rows: Vec<(&str, &str, String, bool)> = if ai_limits.is_empty() {
+                vec![
+                    ("claude", "Claude Code", "Scanning Claude Code...".to_string(), false),
+                    ("codex", "OpenAI Codex CLI", "Scanning Codex CLI...".to_string(), false),
+                    ("agy_5h", "Antigravity (AGY · 5 Hours)", "Scanning agy usage...".to_string(), false),
+                    ("agy_weekly", "Antigravity (AGY · Weekly)", "Scanning agy usage...".to_string(), false),
+                ]
+            } else {
+                ai_limits
+                    .iter()
+                    .map(|item| {
+                        let pname = match item.id.as_str() {
+                            "claude" => "Claude Code",
+                            "codex" => "OpenAI Codex CLI",
+                            "agy_5h" => "Antigravity (AGY · 5 Hours)",
+                            "agy_weekly" => "Antigravity (AGY · Weekly)",
+                            "gemini" => "Gemini CLI",
+                            _ => item.label.as_str(),
+                        };
+                        (
+                            item.id.as_str(),
+                            pname,
+                            if item.detail.is_empty() {
+                                item.reset_label.clone()
+                            } else {
+                                item.detail.clone()
+                            },
+                            item.installed,
+                        )
+                    })
+                    .collect()
+            };
+            let cli_h = rows.len() as f32 * 48.0;
+            draw_card_box(d2d, Rect::new(inner.x, y, w, cli_h));
+            for (i, (pid, pname, detail, is_installed)) in rows.iter().enumerate() {
+                let row_r = Rect::new(inner.x, y, w, 48.0);
+                if i > 0 {
+                    d2d.draw_line(
+                        row_r.x + 12.0,
+                        row_r.y,
+                        row_r.right() - 12.0,
+                        row_r.y,
+                        1.0,
+                        Color::white(0.06),
+                    );
+                }
+                let visible = !settings.hidden_limits.iter().any(|h| h == pid);
+                if let Some(next_vis) = grouped_toggle_row(
+                    d2d,
+                    hits,
+                    &format!("set_cli_{}", pid),
+                    row_r,
+                    pname,
+                    Some(detail.as_str()),
+                    visible && *is_installed,
+                    !*is_installed,
+                    input,
+                ) {
+                    let mut next = settings.hidden_limits.clone();
+                    if next_vis {
+                        next.retain(|h| h != pid);
+                    } else if !next.iter().any(|h| h == pid) {
+                        next.push((*pid).to_string());
+                    }
+                    let mut m = Map::new();
+                    m.insert("hiddenLimits".to_string(), Value::from(next));
+                    store.patch_settings(Some(ui), m);
+                }
+                y += 48.0;
             }
             y += 14.0;
 
@@ -521,7 +618,7 @@ pub fn draw_settings(
                     format!("set_av_{}", id),
                     cell,
                     CursorKind::Pointer,
-                    Some(format!("Ganti karakter ke {}", lbl)),
+                    Some(format!("Switch character to {}", lbl)),
                     input,
                 );
                 if act {
@@ -553,7 +650,7 @@ pub fn draw_settings(
                 "set_av_photo",
                 p_cell,
                 CursorKind::Pointer,
-                Some("Gunakan foto sendiri".to_string()),
+                Some("Use custom photo".to_string()),
                 input,
             );
             if p_act {
@@ -595,7 +692,7 @@ pub fn draw_settings(
                     hits,
                     "set_pick_photo",
                     Rect::new(inner.x + w - 122.0, y + 7.0, 110.0, 24.0),
-                    if custom_photo.is_empty() { "Pilih Foto..." } else { "Ganti Foto..." },
+                    if custom_photo.is_empty() { "Choose Photo..." } else { "Change Photo..." },
                     false,
                     Some(accent),
                     input,
@@ -620,7 +717,7 @@ pub fn draw_settings(
                 &[
                     ("time", "Time"),
                     ("focus", "Focus"),
-                    ("calendar", "Jadwal"),
+                    ("calendar", "Calendar"),
                     ("sleep", "Sleep"),
                 ],
                 &settings.companion_mode,
@@ -697,19 +794,19 @@ pub fn draw_settings(
             }
 
             let stt_detail = if let Some(lbl) = whisper::active_backend_label() {
-                format!("Runtime lokal siap ({})", lbl)
+                format!("Local runtime ready ({})", lbl)
             } else {
-                "Model suara belum terpasang — unduh CPU atau CUDA di bawah".to_string()
+                "Voice model not installed — download CPU or CUDA below".to_string()
             };
-            let tts_detail = format!("Suara aktif: {}", voice_mgr.active_voice_label());
+            let tts_detail = format!("Active voice: {}", voice_mgr.active_voice_label());
 
             let all_voices = voice_mgr.voice_infos();
             let mut voice_opts: Vec<(String, String, String, &'static str, bool)> =
                 Vec::with_capacity(all_voices.len() + 1);
             voice_opts.push((
                 "auto".to_string(),
-                "Otomatis (Gadis Neural)".to_string(),
-                "Otomatis (Neural)".to_string(),
+                "Auto (Gadis Neural)".to_string(),
+                "Auto (Neural)".to_string(),
                 "Auto-Fallback",
                 true,
             ));
@@ -772,7 +869,7 @@ pub fn draw_settings(
                 hits,
                 "set_tts_en",
                 row1_r,
-                "Balasan Suara (TTS)",
+                "Voice Replies (TTS)",
                 Some(&tts_detail),
                 settings.dn_voice_enabled,
                 false,
@@ -805,7 +902,7 @@ pub fn draw_settings(
             let dd_box_w = 164.0_f32;
             let dd_text_w = (dd_row_r.w - dd_box_w - 32.0).max(90.0);
             d2d.draw_text(
-                "Suara Utama",
+                "Primary Voice",
                 Rect::new(dd_row_r.x + 12.0, dd_row_r.y + 7.0, dd_text_w, 17.0),
                 &TextStyle::default()
                     .size(12.0)
@@ -815,7 +912,7 @@ pub fn draw_settings(
                     .ellipsis(),
             );
             d2d.draw_text(
-                "Otomatis fallback ke offline saat tanpa internet",
+                "Automatically falls back to offline voice when offline",
                 Rect::new(dd_row_r.x + 12.0, dd_row_r.y + 24.0, dd_text_w, 15.0),
                 &TextStyle::default()
                     .size(10.2)
@@ -966,15 +1063,15 @@ pub fn draw_settings(
                 (
                     "set_stt_en",
                     "dnSttEnabled",
-                    "Speech-to-Text Lokal (Whisper)",
+                    "Local Speech-to-Text (Whisper)",
                     &stt_detail,
                     settings.dn_stt_enabled,
                 ),
                 (
                     "set_ex_ai",
                     "dnExtrasAi",
-                    "Chime & Notifikasi Selesai AI",
-                    "Mainkan nada halus saat tugas AI atau pengingat selesai",
+                    "AI Completion Chime & Alert",
+                    "Play a subtle chime when an AI task or reminder finishes",
                     settings.dn_extras_ai,
                 ),
             ];
@@ -1010,14 +1107,14 @@ pub fn draw_settings(
                 hits,
                 "set_test_tts",
                 Rect::new(inner.x + 12.0, y + 10.0, 90.0, 24.0),
-                "Tes Suara",
+                "Test Voice",
                 false,
                 Some(accent),
                 input,
             ) {
                 let vm = Arc::clone(voice_mgr);
                 rt.spawn_blocking(move || {
-                    let _ = vm.test_speak("Halo! Suara SelaBar siap membantu hari ini!");
+                    let _ = vm.test_speak("Hello! SelaBar voice is ready to help today!");
                 });
             }
             if draw_pill_btn(
@@ -1025,7 +1122,7 @@ pub fn draw_settings(
                 hits,
                 "set_test_mic",
                 Rect::new(inner.x + 108.0, y + 10.0, 118.0, 24.0),
-                if state.mic_testing { "Merekam 5d..." } else { "Tes Mikrofon (5d)" },
+                if state.mic_testing { "Recording 5s..." } else { "Test Mic (5s)" },
                 state.mic_testing,
                 Some(Color::rgb(255, 159, 10)),
                 input,
@@ -1033,11 +1130,11 @@ pub fn draw_settings(
             {
                 if !whisper::is_available() {
                     state.mic_test_msg =
-                        "Model Whisper belum terpasang — pilih Unduh CPU atau CUDA di bawah."
+                        "Whisper model not installed — download CPU or CUDA below."
                             .to_string();
                 } else {
                     state.mic_testing = true;
-                    state.mic_test_msg = "Berbicara selama 4.5 detik...".to_string();
+                    state.mic_test_msg = "Listening for 4.5 seconds...".to_string();
                     voice_mgr.run_mic_test(rt, ui.clone());
                 }
             }
@@ -1048,7 +1145,7 @@ pub fn draw_settings(
                     hits,
                     "set_install_id_voice",
                     Rect::new(inner.x + 12.0, y + 40.0, 178.0, 22.0),
-                    "Pasang Suara Offline Indo",
+                    "Install Offline Voice",
                     false,
                     Some(Color::rgb(251, 191, 36)),
                     input,
@@ -1066,7 +1163,7 @@ pub fn draw_settings(
             }
             y += act_h + 14.0;
 
-            y = group_label(d2d, inner.x, y, w, "Download Model Suara (Whisper STT)");
+            y = group_label(d2d, inner.x, y, w, "Download Voice Model (Whisper STT)");
             let dl_active = state.whisper_dl_active || voice_mgr.downloader.is_downloading();
             let has_gpu = downloader::has_nvidia_gpu();
             let has_model = whisper::has_complete_model();
@@ -1082,14 +1179,14 @@ pub fn draw_settings(
 
             let hint_txt = if let Some(active_lbl) = whisper::active_backend_label() {
                 if has_gpu {
-                    format!("Terpasang: {} • GPU NVIDIA terdeteksi", active_lbl)
+                    format!("Installed: {} • NVIDIA GPU detected", active_lbl)
                 } else {
-                    format!("Terpasang: {}", active_lbl)
+                    format!("Installed: {}", active_lbl)
                 }
             } else if has_gpu {
-                "GPU NVIDIA terdeteksi — CUDA lebih cepat, CPU lebih hemat kuota".to_string()
+                "NVIDIA GPU detected — CUDA is faster, CPU saves bandwidth".to_string()
             } else {
-                "Pilih mode CPU (~190 MB, semua PC) atau CUDA (~882 MB, GPU NVIDIA)".to_string()
+                "Choose CPU (~190 MB, all PCs) or CUDA (~882 MB, NVIDIA GPU)".to_string()
             };
             d2d.draw_text(
                 &hint_txt,
@@ -1103,7 +1200,7 @@ pub fn draw_settings(
 
             if dl_active {
                 let stage_txt = if state.whisper_dl_stage.is_empty() {
-                    "Mengunduh runtime & model suara...".to_string()
+                    "Downloading runtime & voice model...".to_string()
                 } else if state.whisper_dl_total_mb > 0.1 {
                     format!(
                         "{}  ({:.1} / {:.1} MB • {}%)",
@@ -1138,29 +1235,29 @@ pub fn draw_settings(
                     hits,
                     "set_dl_whisper_cancel",
                     Rect::new(inner.x + w - 76.0, y + 32.0, 64.0, 24.0),
-                    "Batal",
+                    "Cancel",
                     false,
                     Some(Color::rgb(248, 113, 113)),
                     input,
                 ) {
                     voice_mgr.downloader.cancel();
-                    state.whisper_dl_stage = "Membatalkan unduhan...".to_string();
+                    state.whisper_dl_stage = "Cancelling download...".to_string();
                 }
             } else {
                 let btn_w = (w - 34.0) * 0.5;
                 let cpu_lbl = if cpu_installed {
-                    "CPU Terpasang ✓"
+                    "CPU Installed ✓"
                 } else if has_model {
-                    "Pasang CPU (~9 MB)"
+                    "Install CPU (~9 MB)"
                 } else {
-                    "Unduh CPU (~190 MB)"
+                    "Download CPU (~190 MB)"
                 };
                 let cuda_lbl = if cuda_installed {
-                    "CUDA Terpasang ✓"
+                    "CUDA Installed ✓"
                 } else if has_model {
-                    "Pasang CUDA (~701 MB)"
+                    "Install CUDA (~701 MB)"
                 } else {
-                    "Unduh CUDA (~882 MB)"
+                    "Download CUDA (~882 MB)"
                 };
 
                 if draw_pill_btn(
@@ -1179,7 +1276,7 @@ pub fn draw_settings(
                 ) && !cpu_installed
                 {
                     state.whisper_dl_active = true;
-                    state.whisper_dl_stage = "Menyiapkan unduhan CPU...".to_string();
+                    state.whisper_dl_stage = "Preparing CPU download...".to_string();
                     state.whisper_dl_pct = 0.0;
                     state.whisper_dl_mb = 0.0;
                     state.whisper_dl_total_mb = if has_model { 8.8 } else { 190.1 };
@@ -1203,7 +1300,7 @@ pub fn draw_settings(
                 ) && !cuda_installed
                 {
                     state.whisper_dl_active = true;
-                    state.whisper_dl_stage = "Menyiapkan unduhan CUDA...".to_string();
+                    state.whisper_dl_stage = "Preparing CUDA download...".to_string();
                     state.whisper_dl_pct = 0.0;
                     state.whisper_dl_mb = 0.0;
                     state.whisper_dl_total_mb = if has_model { 701.5 } else { 882.8 };
@@ -1213,7 +1310,9 @@ pub fn draw_settings(
 
                 if !state.whisper_dl_msg.is_empty() {
                     let is_ok = state.whisper_dl_msg.contains("siap dipakai")
-                        || state.whisper_dl_msg.contains("terpasang");
+                        || state.whisper_dl_msg.contains("terpasang")
+                        || state.whisper_dl_msg.contains("ready")
+                        || state.whisper_dl_msg.contains("installed");
                     d2d.draw_text(
                         &state.whisper_dl_msg,
                         Rect::new(inner.x + 12.0, y + 61.0, w - 24.0, 16.0),
@@ -1294,10 +1393,10 @@ pub fn draw_settings(
             };
             let hk_rows: [(&str, &str); 5] = [
                 ("Live Voice AI", settings.hotkey_voice.as_str()),
-                ("Dikte ke Kursor", settings.hotkey_dictate.as_str()),
-                ("Tanya AI (Ask)", settings.hotkey_ask.as_str()),
+                ("Dictate to Cursor", settings.hotkey_dictate.as_str()),
+                ("Ask AI", settings.hotkey_ask.as_str()),
                 ("Chat AI", settings.hotkey_chat.as_str()),
-                ("Layar Penuh ke AI", settings.hotkey_screen_ai.as_str()),
+                ("Full Screen to AI", settings.hotkey_screen_ai.as_str()),
             ];
             let err_h = if err_text.is_empty() { 0.0 } else { 22.0 };
             let hk_h = hk_rows.len() as f32 * 36.0 + 38.0 + err_h;
@@ -1499,7 +1598,7 @@ pub fn draw_settings(
             }
             y += 48.0 + 14.0;
 
-            y = group_label(d2d, inner.x, y, w, "Update Aplikasi");
+            y = group_label(d2d, inner.x, y, w, "App Updates");
             let upd_info = state.update_info.clone();
             let upd_h = if upd_info.is_some() { 86.0 } else { 54.0 };
             draw_card_box(d2d, Rect::new(inner.x, y, w, upd_h));
@@ -1507,18 +1606,18 @@ pub fn draw_settings(
             let uw = w - 24.0;
             let headline = match &upd_info {
                 Some(info) => format!(
-                    "Update tersedia: v{} (terpasang v{})",
+                    "Update available: v{} (installed v{})",
                     info.version,
                     updater::CURRENT_VERSION
                 ),
-                None => format!("Versi terpasang: SelaBar v{}", updater::CURRENT_VERSION),
+                None => format!("Installed version: SelaBar v{}", updater::CURRENT_VERSION),
             };
             let subline = if !state.update_status.is_empty() {
                 state.update_status.as_str()
             } else if state.update_checking {
-                "Memeriksa rilis terbaru di GitHub..."
+                "Checking latest release on GitHub..."
             } else {
-                "Terhubung ke github.com/kyyyyraa/SelaBar"
+                "Connected to github.com/kyyyyraa/SelaBar"
             };
             let btns_w = 154.0;
             let text_w = (uw - btns_w - 8.0).max(110.0);
@@ -1527,7 +1626,7 @@ pub fn draw_settings(
                 "set_upd_repo_head",
                 head_r,
                 CursorKind::Pointer,
-                Some("Buka repo GitHub SelaBar (github.com/kyyyyraa/SelaBar)".to_string()),
+                Some("Open SelaBar GitHub repository (github.com/kyyyyraa/SelaBar)".to_string()),
                 input,
             );
             d2d.draw_text(
@@ -1571,9 +1670,9 @@ pub fn draw_settings(
                 system::open_url_async(updater::REPO_URL);
             }
             let chk_label = if state.update_checking {
-                "Mengecek..."
+                "Checking..."
             } else {
-                "Cek Update"
+                "Check Update"
             };
             if draw_pill_btn(
                 d2d,
@@ -1588,7 +1687,7 @@ pub fn draw_settings(
                 && !state.update_downloading
             {
                 state.update_checking = true;
-                state.update_status = "Mengecek rilis terbaru di GitHub...".to_string();
+                state.update_status = "Checking latest release on GitHub...".to_string();
                 let u = ui.clone();
                 rt.spawn(async move {
                     let outcome = updater::check_latest_release().await;
@@ -1600,9 +1699,9 @@ pub fn draw_settings(
             }
             if let Some(info) = upd_info {
                 let dl_lbl = if state.update_downloading {
-                    "Mengunduh..."
+                    "Downloading..."
                 } else {
-                    "Unduh & Pasang"
+                    "Download & Install"
                 };
                 if draw_pill_btn(
                     d2d,
@@ -1617,7 +1716,7 @@ pub fn draw_settings(
                 {
                     state.update_downloading = true;
                     state.update_status =
-                        format!("Mengunduh SelaBar v{} dari GitHub...", info.version);
+                        format!("Downloading SelaBar v{} from GitHub...", info.version);
                     let u = ui.clone();
                     rt.spawn(async move {
                         let res = updater::download_and_launch_installer(&info).await;
@@ -1633,7 +1732,7 @@ pub fn draw_settings(
                     hits,
                     "set_upd_notes",
                     Rect::new(ux + 130.0, y + 52.0, 96.0, 24.0),
-                    "Catatan Rilis",
+                    "Release Notes",
                     false,
                     None,
                     input,
@@ -1743,9 +1842,9 @@ pub fn draw_settings(
                 let mut dx = inner.x + 110.0;
                 for (i, mon) in state.displays.iter().take(4).enumerate() {
                     let lbl = if mon.is_primary {
-                        format!("Utama {}", i + 1)
+                        format!("Primary {}", i + 1)
                     } else {
-                        format!("Layar {}", i + 1)
+                        format!("Display {}", i + 1)
                     };
                     let act = settings.selected_display_id == mon.id
                         || (settings.selected_display_id == "primary" && mon.is_primary);
@@ -1782,12 +1881,12 @@ pub fn draw_settings(
             let prio_seg_w = 220.0_f32.min((rw * 0.62).max(160.0));
             let prio_lbl_w = (rw - prio_seg_w - 8.0).max(60.0);
             d2d.draw_text(
-                "Prioritas AI",
+                "AI Priority",
                 Rect::new(rx, y, prio_lbl_w, 16.0),
                 &TextStyle::default().size(11.5).medium().color(Color::white(0.90)).vcenter(),
             );
             d2d.draw_text(
-                "Auto fallback saat limit (429) atau gagal",
+                "Auto fallback on rate limit (429) or failure",
                 Rect::new(rx, y + 16.0, prio_lbl_w, 14.0),
                 &TextStyle::default().size(9.5).color(Color::white(0.45)).ellipsis(),
             );
@@ -1820,9 +1919,9 @@ pub fn draw_settings(
             );
             y += 18.0;
             d2d.draw_text("Gemini Key", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
-            state.gemini_key_inp.draw(d2d, hits, "set_g_key", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Tempel AI Studio API Key (AIza...)", true, None, input);
+            state.gemini_key_inp.draw(d2d, hits, "set_g_key", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Paste AI Studio API Key (AIza...)", true, None, input);
             y += 30.0;
-            d2d.draw_text("Model Gemini", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
+            d2d.draw_text("Gemini Model", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
             state.gemini_model_inp.draw(d2d, hits, "set_g_mod", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Default: gemini-2.5-flash", false, None, input);
             y += 30.0;
             d2d.draw_line(rx, y + 2.0, rx + rw, y + 2.0, 1.0, Color::white(0.06));
@@ -1836,44 +1935,44 @@ pub fn draw_settings(
             );
             y += 18.0;
             d2d.draw_text("Endpoint URL", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
-            state.openai_url_inp.draw(d2d, hits, "set_oa_url", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Contoh: https://api.openai.com/v1", false, None, input);
+            state.openai_url_inp.draw(d2d, hits, "set_oa_url", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "e.g. https://api.openai.com/v1", false, None, input);
             y += 30.0;
             d2d.draw_text("API Key", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
             state.openai_key_inp.draw(d2d, hits, "set_oa_key", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "sk-...", true, None, input);
             y += 30.0;
             d2d.draw_text("Model", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
-            state.openai_model_inp.draw(d2d, hits, "set_oa_mod", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Contoh: gpt-4o-mini", false, None, input);
+            state.openai_model_inp.draw(d2d, hits, "set_oa_mod", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "e.g. gpt-4o-mini", false, None, input);
             y += 30.0;
             d2d.draw_line(rx, y + 2.0, rx + rw, y + 2.0, 1.0, Color::white(0.06));
             y += 10.0;
 
-            // 3. Local / Custom Router
+            // 3. Local / Custom LLM Endpoint
             d2d.draw_text(
-                "Local / Custom Router (Ollama / 9router)",
+                "Local / Custom LLM (Ollama / Custom)",
                 Rect::new(rx, y, rw, 15.0),
                 &TextStyle::default().size(10.5).semibold().color(Color::white(0.84)).vcenter(),
             );
             y += 18.0;
-            d2d.draw_text("URL Router", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
-            state.router_url_inp.draw(d2d, hits, "set_r_url", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Contoh: http://localhost:11434", false, None, input);
+            d2d.draw_text("Router URL", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
+            state.router_url_inp.draw(d2d, hits, "set_r_url", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "e.g. http://localhost:11434", false, None, input);
             y += 30.0;
             d2d.draw_text("API Key", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
-            state.router_key_inp.draw(d2d, hits, "set_r_key", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Opsional untuk localhost / sk-...", true, None, input);
+            state.router_key_inp.draw(d2d, hits, "set_r_key", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Optional for localhost / sk-...", true, None, input);
             y += 30.0;
-            d2d.draw_text("Model Default", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
-            state.router_model_inp.draw(d2d, hits, "set_r_mod", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "Contoh: qwen2.5:7b", false, None, input);
+            d2d.draw_text("Default Model", Rect::new(rx, y, 96.0, 24.0), &TextStyle::default().size(11.0).color(Color::white(0.72)).vcenter());
+            state.router_model_inp.draw(d2d, hits, "set_r_mod", Rect::new(rx + 100.0, y, rw - 100.0, 25.0), "e.g. qwen2.5:7b", false, None, input);
             y += 30.0;
             d2d.draw_line(rx, y + 2.0, rx + rw, y + 2.0, 1.0, Color::white(0.06));
             y += 10.0;
 
-            // Akses AI
+            // AI Access
             d2d.draw_text(
-                "Akses AI",
+                "AI Access",
                 Rect::new(rx, y, (rw - 150.0).max(80.0), 17.0),
                 &TextStyle::default().size(11.5).medium().color(Color::white(0.88)).vcenter(),
             );
             d2d.draw_text(
-                "Auto: izin aksi penting • Manual: minta izin tiap aksi",
+                "Auto: approve key actions only • Manual: ask every action",
                 Rect::new(rx, y + 17.0, (rw - 150.0).max(80.0), 15.0),
                 &TextStyle::default().size(9.5).color(Color::white(0.45)).ellipsis(),
             );
@@ -1896,7 +1995,7 @@ pub fn draw_settings(
                 hits,
                 "set_r_save",
                 Rect::new(rx, y, 88.0, 24.0),
-                "Simpan AI",
+                "Save AI",
                 true,
                 Some(accent),
                 input,
@@ -1926,7 +2025,7 @@ pub fn draw_settings(
                 let _ = store.write_router_api_key(Some(ui), state.router_key_inp.text.trim());
                 let _ = store.write_gemini_api_key(Some(ui), state.gemini_key_inp.text.trim());
                 let _ = store.write_openai_api_key(Some(ui), state.openai_key_inp.text.trim());
-                state.router_msg = "Konfigurasi AI tersimpan (DPAPI terenkripsi).".to_string();
+                state.router_msg = "AI configuration saved (DPAPI encrypted).".to_string();
             }
 
             if draw_pill_btn(
@@ -1934,12 +2033,12 @@ pub fn draw_settings(
                 hits,
                 "set_r_test",
                 Rect::new(rx + 96.0, y, 108.0, 24.0),
-                "Tes Koneksi",
+                "Test Connection",
                 false,
                 None,
                 input,
             ) {
-                state.router_msg = "Mengecek semua provider AI...".to_string();
+                state.router_msg = "Checking all AI providers...".to_string();
                 let st = store.clone();
                 let u = ui.clone();
                 rt.spawn(async move {
@@ -1953,7 +2052,7 @@ pub fn draw_settings(
                 hits,
                 "set_quit_app",
                 Rect::new(rx + rw - 104.0, y, 104.0, 24.0),
-                "Keluar App",
+                "Quit App",
                 false,
                 Some(Color::rgb(239, 68, 68)),
                 input,

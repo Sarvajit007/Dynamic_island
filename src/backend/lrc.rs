@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 const ENDPOINT: &str = "https://lrclib.net";
-const UA: &str = "SelaBar/0.3.0 (lyrics)";
+const UA: &str = "SelaBar/0.3.1 (lyrics)";
 const CACHE_CAP: usize = 25;
 
 #[derive(Clone)]
@@ -153,6 +153,47 @@ pub fn split_artist(raw: &str) -> (String, String) {
     (String::new(), t.to_string())
 }
 
+/// Strip YouTube Music auto-generated channel / label suffixes (e.g. "Alkateri - Topic" -> "Alkateri").
+pub fn clean_artist(raw: &str) -> String {
+    let mut a = raw.trim().to_string();
+    loop {
+        let low = a.to_lowercase();
+        let mut stripped: Option<&str> = None;
+        for suf in [
+            " - topic",
+            " – topic",
+            " — topic",
+            " (topic)",
+            " [topic]",
+            " official music channel",
+            " official channel",
+            " official music",
+            " official",
+            " vevo",
+        ] {
+            if low.ends_with(suf) && a.len() > suf.len() {
+                let cut = a.len() - suf.len();
+                if a.is_char_boundary(cut) {
+                    stripped = Some(a[..cut].trim());
+                    break;
+                }
+            }
+        }
+        // Handle fused YouTube VEVO channels like "NadinAmizahVEVO" or "TulusVEVO"
+        if stripped.is_none() && low.ends_with("vevo") && a.len() > 6 {
+            let cut = a.len() - 4;
+            if a.is_char_boundary(cut) {
+                stripped = Some(a[..cut].trim());
+            }
+        }
+        match stripped {
+            Some(next) if !next.is_empty() => a = next.to_string(),
+            _ => break,
+        }
+    }
+    a.split_whitespace().collect::<Vec<_>>().join(" ").trim().to_string()
+}
+
 pub fn parse_lrc(lrc: &str) -> Vec<(u64, String)> {
     let mut offset_ms: i64 = 0;
     for cap in lrc.split('\n') {
@@ -288,7 +329,15 @@ fn duration_ok(resp: &Value, want: f64) -> bool {
         return true;
     }
     let d = j_f64(resp, "duration");
-    d <= 0.0 || (d - want).abs() <= 3.0
+    d <= 0.0 || (d - want).abs() <= 12.0
+}
+
+fn duration_relaxed_ok(resp: &Value, want: f64) -> bool {
+    if want <= 0.0 {
+        return true;
+    }
+    let d = j_f64(resp, "duration");
+    d <= 0.0 || (d - want).abs() <= 25.0
 }
 
 fn norm_t(s: &str) -> String {
@@ -296,6 +345,59 @@ fn norm_t(s: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
         .to_lowercase()
+}
+
+fn artist_tokens(s: &str) -> Vec<String> {
+    let cleaned = clean_artist(s);
+    let mut out = Vec::new();
+    for part in cleaned.split(|c: char| !c.is_alphanumeric()) {
+        let low = part.trim().to_lowercase();
+        if low.is_empty() {
+            continue;
+        }
+        if matches!(
+            low.as_str(),
+            "feat" | "ft" | "featuring" | "and" | "the" | "with" | "x" | "vs" | "official" | "topic" | "vevo" | "music"
+        ) {
+            continue;
+        }
+        out.push(low);
+    }
+    out
+}
+
+pub(crate) fn artist_plausible(want_artist: &str, resp: &Value) -> bool {
+    let want_clean = clean_artist(want_artist);
+    if want_clean.is_empty() {
+        return true;
+    }
+    let got_raw = j_str(resp, "artistName");
+    if got_raw.trim().is_empty() {
+        return false;
+    }
+    let got_clean = clean_artist(&got_raw);
+    let w = norm_t(&want_clean);
+    let g = norm_t(&got_clean);
+    if w.is_empty() || g.is_empty() {
+        return false;
+    }
+    if w == g {
+        return true;
+    }
+    let min_len = w.len().min(g.len());
+    if min_len >= 3 && (w.contains(&g) || g.contains(&w)) {
+        return true;
+    }
+    let wt = artist_tokens(&want_clean);
+    let gt = artist_tokens(&got_clean);
+    if wt.is_empty() || gt.is_empty() {
+        return false;
+    }
+    let overlap = wt
+        .iter()
+        .filter(|t| gt.iter().any(|g_tok| g_tok == *t))
+        .count();
+    overlap * 2 >= wt.len()
 }
 
 fn title_plausible(want: &str, resp: &Value) -> bool {
@@ -315,8 +417,13 @@ fn has_synced(resp: &Value) -> bool {
     !j_str(resp, "syncedLyrics").is_empty()
 }
 
-fn pick_from_search(list: &[Value], want: f64, want_title: &str) -> Option<Value> {
-    let plausible = |v: &Value| title_plausible(want_title, v);
+fn pick_from_search(
+    list: &[Value],
+    want: f64,
+    want_title: &str,
+    want_artist: &str,
+) -> Option<Value> {
+    let plausible = |v: &Value| title_plausible(want_title, v) && artist_plausible(want_artist, v);
     if let Some(v) = list
         .iter()
         .find(|v| has_synced(v) && duration_ok(v, want) && plausible(v))
@@ -329,7 +436,15 @@ fn pick_from_search(list: &[Value], want: f64, want_title: &str) -> Option<Value
     {
         return Some(v.clone());
     }
-    list.iter().find(|v| has_synced(v) && plausible(v)).cloned()
+    if let Some(v) = list
+        .iter()
+        .find(|v| has_synced(v) && duration_relaxed_ok(v, want) && plausible(v))
+    {
+        return Some(v.clone());
+    }
+    list.iter()
+        .find(|v| !j_str(v, "plainLyrics").is_empty() && duration_relaxed_ok(v, want) && plausible(v))
+        .cloned()
 }
 
 fn build_result(key: String, resp: &Value) -> LrcResult {
@@ -382,7 +497,7 @@ pub async fn fetch_lyrics(
     }
 
     let mut title = raw_title.trim().to_string();
-    let mut artist = raw_artist.trim().to_string();
+    let mut artist = clean_artist(raw_artist);
 
     let cleaned = clean_title(&title);
     if !cleaned.is_empty() && cleaned != title {
@@ -391,7 +506,7 @@ pub async fn fetch_lyrics(
     if artist.is_empty() {
         let (a, t) = split_artist(&title);
         if !a.is_empty() {
-            artist = a;
+            artist = clean_artist(&a);
             title = t;
         }
     }
@@ -431,6 +546,7 @@ pub async fn fetch_lyrics(
                     .unwrap_or(false))
                 && duration_ok(&j, want_dur)
                 && title_plausible(&title, &j)
+                && artist_plausible(&artist, &j)
             {
                 found = Some(j);
             }
@@ -439,14 +555,16 @@ pub async fn fetch_lyrics(
 
     if found.is_none() {
         let (a2, t2) = split_artist(&title);
-        if !a2.is_empty() && a2 != artist {
-            if let Some(j) = api_get(&cl, &a2, &t2).await {
+        let a2_clean = clean_artist(&a2);
+        if !a2_clean.is_empty() && a2_clean != artist {
+            if let Some(j) = api_get(&cl, &a2_clean, &t2).await {
                 if (has_synced(&j)
                     || j.get("instrumental")
                         .and_then(|x| x.as_bool())
                         .unwrap_or(false))
                     && duration_ok(&j, want_dur)
                     && title_plausible(&t2, &j)
+                    && artist_plausible(&a2_clean, &j)
                 {
                     found = Some(j);
                 }
@@ -457,13 +575,13 @@ pub async fn fetch_lyrics(
     if found.is_none() {
         if !artist.is_empty() {
             let list = api_search(&cl, &format!("{} {}", artist, title)).await;
-            if let Some(j) = pick_from_search(&list, want_dur, &title) {
+            if let Some(j) = pick_from_search(&list, want_dur, &title, &artist) {
                 found = Some(j);
             }
         }
         if found.is_none() {
             let list = api_search(&cl, &title).await;
-            if let Some(j) = pick_from_search(&list, want_dur, &title) {
+            if let Some(j) = pick_from_search(&list, want_dur, &title, &artist) {
                 found = Some(j);
             }
         }
@@ -471,7 +589,11 @@ pub async fn fetch_lyrics(
 
     if found.is_none() && !artist.is_empty() {
         if let Some(j) = api_get(&cl, &artist, &title).await {
-            if has_synced(&j) && title_plausible(&title, &j) {
+            if has_synced(&j)
+                && duration_relaxed_ok(&j, want_dur)
+                && title_plausible(&title, &j)
+                && artist_plausible(&artist, &j)
+            {
                 found = Some(j);
             }
         }
@@ -526,5 +648,41 @@ mod tests {
         assert_eq!(lines[0], (13_240, "Baris satu".into()));
         assert_eq!(lines[1], (62_500, "Baris dua".into()));
         assert_eq!(lines[2], (120_000, "Baris tiga".into()));
+    }
+
+    #[test]
+    fn clean_artist_strips_youtube_topic_and_vevo() {
+        assert_eq!(clean_artist("Alkateri - Topic"), "Alkateri");
+        assert_eq!(clean_artist("Hindia – Topic"), "Hindia");
+        assert_eq!(clean_artist("Nadin Amizah Official"), "Nadin Amizah");
+        assert_eq!(clean_artist("Tulus VEVO"), "Tulus");
+        assert_eq!(clean_artist("TulusVEVO"), "Tulus");
+    }
+
+    #[test]
+    fn search_picker_rejects_foreign_artist_mismatch_and_picks_real_artist() {
+        let turkish = serde_json::json!({
+            "trackName": "Zaman",
+            "artistName": "Hayko Cepkin",
+            "duration": 240.0,
+            "syncedLyrics": "[00:05.00] Bir gun olsun unutunca"
+        });
+        let turkish_same_dur = serde_json::json!({
+            "trackName": "Zaman",
+            "artistName": "Sezen Aksu",
+            "duration": 351.0,
+            "syncedLyrics": "[00:05.00] Disimda kaliyorsun"
+        });
+        assert!(pick_from_search(&[turkish.clone(), turkish_same_dur.clone()], 351.0, "Zaman", "Alkateri - Topic").is_none());
+
+        let indonesian = serde_json::json!({
+            "trackName": "Zaman",
+            "artistName": "Alkateri",
+            "duration": 352.0,
+            "syncedLyrics": "[00:10.00] Lirik yang benar"
+        });
+        let picked = pick_from_search(&[turkish, indonesian], 351.0, "Zaman", "Alkateri - Topic")
+            .expect("must match Alkateri track");
+        assert_eq!(picked["artistName"], "Alkateri");
     }
 }

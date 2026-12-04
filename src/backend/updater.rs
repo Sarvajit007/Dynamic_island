@@ -269,12 +269,12 @@ pub async fn check_latest_release() -> UpdateCheckOutcome {
                 return fallback;
             }
             if e.is_timeout() {
-                return UpdateCheckOutcome::Error("Waktu cek update habis (timeout).".to_string());
+                return UpdateCheckOutcome::Error("Update check timed out.".to_string());
             }
             if e.is_connect() {
                 return UpdateCheckOutcome::Offline;
             }
-            return UpdateCheckOutcome::Error(format!("Gagal menghubungi GitHub: {}", e));
+            return UpdateCheckOutcome::Error(format!("Failed to reach GitHub: {}", e));
         }
     };
 
@@ -375,7 +375,7 @@ pub async fn download_and_launch_installer(info: &UpdateReleaseInfo) -> Result<S
     let update_dir: PathBuf = std::env::temp_dir().join("SelaBar-Update");
     tokio::fs::create_dir_all(&update_dir)
         .await
-        .map_err(|e| format!("Gagal membuat folder sementara update: {}", e))?;
+        .map_err(|e| format!("Failed to create temporary update folder: {}", e))?;
 
     let part_path = update_dir.join(format!("{}.part", clean_name));
     let final_path = update_dir.join(&clean_name);
@@ -392,19 +392,19 @@ pub async fn download_and_launch_installer(info: &UpdateReleaseInfo) -> Result<S
         .get(&info.asset_url)
         .send()
         .await
-        .map_err(|e| format!("Gagal mengunduh update: {}", e))?;
+        .map_err(|e| format!("Failed to download update: {}", e))?;
     if !resp.status().is_success() {
-        return Err(format!("Gagal mengunduh update: HTTP {}", resp.status().as_u16()));
+        return Err(format!("Failed to download update: HTTP {}", resp.status().as_u16()));
     }
     if let Some(len) = resp.content_length() {
         if len > MAX_UPDATE_BYTES {
-            return Err("Ukuran file update melebihi batas aman 150 MB.".to_string());
+            return Err("Update file size exceeds 150 MB limit.".to_string());
         }
     }
 
     let mut file = tokio::fs::File::create(&part_path)
         .await
-        .map_err(|e| format!("Gagal menyimpan installer: {}", e))?;
+        .map_err(|e| format!("Failed to save installer: {}", e))?;
 
     let mut total: u64 = 0;
     let mut header = [0u8; 2];
@@ -413,13 +413,13 @@ pub async fn download_and_launch_installer(info: &UpdateReleaseInfo) -> Result<S
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| format!("Stream unduhan terputus: {}", e))?
+        .map_err(|e| format!("Download stream interrupted: {}", e))?
     {
         total = total.saturating_add(chunk.len() as u64);
         if total > MAX_UPDATE_BYTES {
             drop(file);
             let _ = tokio::fs::remove_file(&part_path).await;
-            return Err("File unduhan melebihi batas 150 MB.".to_string());
+            return Err("Downloaded file exceeds 150 MB limit.".to_string());
         }
         for &b in chunk.iter().take(2 - header_len) {
             header[header_len] = b;
@@ -427,29 +427,29 @@ pub async fn download_and_launch_installer(info: &UpdateReleaseInfo) -> Result<S
         }
         file.write_all(&chunk)
             .await
-            .map_err(|e| format!("Gagal menulis file update: {}", e))?;
+            .map_err(|e| format!("Failed to write update file: {}", e))?;
     }
     file.flush()
         .await
-        .map_err(|e| format!("Gagal menyelesaikan file update: {}", e))?;
+        .map_err(|e| format!("Failed to finalize update file: {}", e))?;
     drop(file);
 
     if header_len < 2 || &header != b"MZ" || total < MIN_EXE_BYTES {
         let _ = tokio::fs::remove_file(&part_path).await;
-        return Err("File installer tidak valid atau rusak.".to_string());
+        return Err("Installer file is invalid or corrupted.".to_string());
     }
 
     let _ = tokio::fs::remove_file(&final_path).await;
     tokio::fs::rename(&part_path, &final_path)
         .await
-        .map_err(|e| format!("Gagal menyiapkan installer: {}", e))?;
+        .map_err(|e| format!("Failed to prepare installer: {}", e))?;
 
     std::process::Command::new(&final_path)
         .spawn()
-        .map_err(|e| format!("Gagal menjalankan installer: {}", e))?;
+        .map_err(|e| format!("Failed to launch installer: {}", e))?;
 
     Ok(format!(
-        "Installer v{} ({}) dijalankan.",
+        "Installer v{} ({}) launched.",
         info.version, clean_name
     ))
 }

@@ -32,7 +32,8 @@ use tabs::calendar::{draw_calendar, CalendarTabState};
 use tabs::conversation::{draw_conversation, ConvoTabState};
 use tabs::files::{draw_files, FilesSubTab, FilesTabState};
 use tabs::home::{
-    draw_desk, draw_desk_time_picker, draw_glance, target_glance_size, HomeTabState,
+    draw_desk, draw_desk_time_picker, draw_glance, target_desk_size, target_glance_size,
+    HomeTabState,
 };
 use tabs::music::{draw_music, target_music_size, MusicTabState};
 use tabs::notifs::{draw_notifs, NotifsTabState};
@@ -444,7 +445,7 @@ impl NotchApp {
                     self.focus_total_sec,
                 )
             }
-            ActiveTab::Desk => (720.0, 188.0),
+            ActiveTab::Desk => target_desk_size(d2d, &self.todos, &self.home_state),
             ActiveTab::Files => (560.0, 190.0),
             ActiveTab::Music => target_music_size(
                 d2d,
@@ -517,7 +518,7 @@ impl NotchApp {
                 if let Some(link) = meeting {
                     self.popup = PopupState::Meeting {
                         title: due.message,
-                        subtitle: "Waktunya rapat — ketuk Join untuk masuk".to_string(),
+                        subtitle: "Meeting time — tap Join to enter".to_string(),
                         link,
                         expires_at_ms: now_ms + 60_000,
                     };
@@ -750,20 +751,20 @@ impl UiApp for NotchApp {
                     }
                 }
                 if cam_on {
-                    let app = snap.camera_apps.first().cloned().unwrap_or_else(|| "Kamera".to_string());
+                    let app = snap.camera_apps.first().cloned().unwrap_or_else(|| "Camera".to_string());
                     self.hardware_moment = Some(HardwareMoment {
                         kind: "cam".to_string(),
                         name: app,
-                        detail: "Kamera aktif".to_string(),
+                        detail: "Camera active".to_string(),
                         accent: Color::rgb(48, 209, 88),
                         expires_at_ms: now_ms + 1600,
                     });
                 } else if mic_on {
-                    let app = snap.mic_apps.first().cloned().unwrap_or_else(|| "Mikrofon".to_string());
+                    let app = snap.mic_apps.first().cloned().unwrap_or_else(|| "Microphone".to_string());
                     self.hardware_moment = Some(HardwareMoment {
                         kind: "mic".to_string(),
                         name: app,
-                        detail: "Mic aktif".to_string(),
+                        detail: "Mic active".to_string(),
                         accent: Color::rgb(255, 159, 10),
                         expires_at_ms: now_ms + 1600,
                     });
@@ -798,6 +799,11 @@ impl UiApp for NotchApp {
                 self.files_state.sub = FilesSubTab::Files;
                 self.is_open = true;
                 self.close_after_ms = Some(now_ms + 3000);
+            }
+            UiEvent::FileDragOutFinished => {
+                self.hits.pressed_id = None;
+                self.files_state.drag_candidate = None;
+                self.files_state.suppress_click_path = None;
             }
 
             UiEvent::ClipboardNew {
@@ -852,7 +858,7 @@ impl UiApp for NotchApp {
                                     self.last_meeting_clip = link.url.clone();
                                     self.popup = PopupState::Meeting {
                                         title: link.provider.label().to_string(),
-                                        subtitle: "Ketuk Join untuk masuk rapat".to_string(),
+                                        subtitle: "Tap Join to enter the meeting".to_string(),
                                         link,
                                         expires_at_ms: now_ms + 18_000,
                                     };
@@ -865,7 +871,7 @@ impl UiApp for NotchApp {
 
             UiEvent::NotifArrived(mut payload) => {
                 if payload.is_call && payload.body.trim().is_empty() {
-                    payload.body = format!("Panggilan masuk • {}", payload.app);
+                    payload.body = format!("Incoming call • {}", payload.app);
                 }
                 let profile = crate::backend::notif::parse_profile(&payload.launch);
                 let mut next = self.notifs.clone();
@@ -1176,16 +1182,9 @@ impl UiApp for NotchApp {
                 size_bytes,
                 err,
             } => {
-                self.last_interaction_ms = now_ms;
                 self.voice_live = false;
                 self.svc.voice.cancel_all_voice();
-                self.popup = PopupState::None;
-                self.hits.focused_input = None;
-                self.is_open = true;
-                self.active_tab = ActiveTab::Conversation;
-                self.convo_state.sessions_open = false;
                 self.convo_state.scroll_pending_bottom = true;
-                self.close_after_ms = None;
 
                 let target_sid = self.active_session_id.clone();
                 if !ok {
@@ -1194,11 +1193,11 @@ impl UiApp for NotchApp {
                         Some(&self.svc.ui),
                         Some(&target_sid),
                         "assistant",
-                        &format!("Gagal mengambil tangkapan layar penuh: {}", err),
+                        &format!("Failed to capture full screen: {}", err),
                         "",
                         Some(false),
                     );
-                    return true;
+                    return false;
                 }
 
                 crate::logic::router::convo_remember_in_session(
@@ -1206,7 +1205,7 @@ impl UiApp for NotchApp {
                     Some(&self.svc.ui),
                     Some(&target_sid),
                     "user",
-                    "[IMG: screen.png] Analisis layar penuh & bantu selesaikan.",
+                    "[IMG: screen.png] Analyze full screen & help solve.",
                     "",
                     None,
                 );
@@ -1243,7 +1242,7 @@ impl UiApp for NotchApp {
                         let reply = if !res.text.trim().is_empty() {
                             res.text.clone()
                         } else {
-                            "AI tidak mengembalikan jawaban untuk layar ini.".to_string()
+                            "AI did not return a response for this screen.".to_string()
                         };
                         crate::logic::router::convo_remember_in_session(
                             &svc_c.store,
@@ -1255,17 +1254,6 @@ impl UiApp for NotchApp {
                             res.cmd_ok,
                         );
                         svc_c.ui.send(UiEvent::ConvoThinking(false));
-                        let clean: String =
-                            reply.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let preview: String = clean.chars().take(140).collect();
-                        svc_c.ui.send(UiEvent::ConvoAiDoneNotification {
-                            title: "Analisis Layar Penuh".to_string(),
-                            body: if clean.chars().count() > 140 {
-                                format!("{}...", preview)
-                            } else {
-                                preview
-                            },
-                        });
                     }
                     svc_c.convo_ctrl.finish_run(rid);
                 });
@@ -1509,7 +1497,7 @@ impl UiApp for NotchApp {
                             info.version, info.asset_name
                         ));
                         self.settings_state.update_status =
-                            format!("Versi baru v{} tersedia di GitHub.", info.version);
+                            format!("New version v{} available on GitHub.", info.version);
                         self.settings_state.update_info = Some(info.clone());
                         self.update_available = Some(info);
                     }
@@ -1518,7 +1506,7 @@ impl UiApp for NotchApp {
                         self.settings_state.update_info = None;
                         if manual {
                             self.settings_state.update_status =
-                                format!("Sudah versi terbaru (v{}, rilis v{}).", current, latest);
+                                format!("Up to date (v{}, latest v{}).", current, latest);
                         } else {
                             self.settings_state.update_status.clear();
                         }
@@ -1526,7 +1514,7 @@ impl UiApp for NotchApp {
                     crate::backend::updater::UpdateCheckOutcome::Offline => {
                         if manual {
                             self.settings_state.update_status =
-                                "Tidak ada koneksi internet untuk mengecek update.".to_string();
+                                "No internet connection to check for updates.".to_string();
                         }
                     }
                     crate::backend::updater::UpdateCheckOutcome::Error(err) => {
@@ -1558,6 +1546,15 @@ impl UiApp for NotchApp {
                     && !self.popup.is_active()
                     && self.active_tab == ActiveTab::Glance
                     && self.settings.show_status;
+            }
+            UiEvent::AiLimitsUpdated(items) => {
+                let changed = self.ai_limits != items;
+                self.ai_limits = items;
+                needs_redraw = changed
+                    && self.is_open
+                    && !self.popup.is_active()
+                    && ((self.active_tab == ActiveTab::Glance && self.settings.show_ai_usage)
+                        || self.active_tab == ActiveTab::Settings);
             }
             UiEvent::PhotoPicked(val) => {
                 self.custom_photo = val.clone();
@@ -1624,7 +1621,7 @@ impl UiApp for NotchApp {
                 {
                     payload.is_call = true;
                     if payload.body.trim().is_empty() {
-                        payload.body = format!("Panggilan masuk • {}", payload.app);
+                        payload.body = format!("Incoming call • {}", payload.app);
                     }
                     self.popup = PopupState::Notif {
                         payload,
@@ -2099,7 +2096,7 @@ impl UiApp for NotchApp {
                 | PopupState::Approval { .. }
         );
         let is_chat_tab = self.is_open && !is_popup && self.active_tab == ActiveTab::Conversation;
-        let glow = if self.voice_live || self.convo_thinking {
+        let glow = if self.voice_live || (is_chat_tab && self.convo_thinking) {
             0.75
         } else if is_ai_popup {
             0.62
@@ -2198,7 +2195,7 @@ impl UiApp for NotchApp {
                 self.is_open = true;
                 self.active_tab = ActiveTab::Conversation;
                 self.convo_state.scroll_pending_bottom = true;
-                let ui_prompt = "Lihat screenshot ini, jelaskan / bantu selesaikan.";
+                let ui_prompt = "Look at this screenshot, explain / help solve it.";
                 let target_sid = self.active_session_id.clone();
                 crate::logic::router::convo_remember_in_session(
                     &self.svc.store,
@@ -2262,7 +2259,7 @@ impl UiApp for NotchApp {
                     {
                         Ok(res) if !res.text.trim().is_empty() => res.text,
                         Ok(_) => "AI tidak mengembalikan jawaban untuk screenshot ini.".to_string(),
-                        Err(e) => format!("Gagal menganalisis screenshot: {}", e),
+                        Err(e) => format!("Failed to analyze screenshot: {}", e),
                     };
                     crate::logic::router::convo_remember_in_session(
                         &svc_c.store,
@@ -2443,6 +2440,13 @@ impl UiApp for NotchApp {
                         self.wake_until_ms = input.now_ms + 120_000;
                         self.last_interaction_ms = input.now_ms;
                     }
+                    if act.refresh_ai_usage {
+                        let u = self.svc.ui.clone();
+                        self.svc.rt.spawn(async move {
+                            let items = crate::backend::ai_usage::collect_ai_usage_fresh().await;
+                            u.send(UiEvent::AiLimitsUpdated(items));
+                        });
+                    }
                 }
                 ActiveTab::Desk => {
                     let act = draw_desk(
@@ -2593,6 +2597,7 @@ impl UiApp for NotchApp {
                         &self.settings,
                         &self.custom_photo,
                         accent,
+                        &self.ai_limits,
                         &self.hotkey_failures,
                         &mut self.settings_state,
                         &mut self.comp_renderer,
@@ -2909,6 +2914,8 @@ impl UiApp for NotchApp {
             1000
         };
 
+        let start_file_drag = self.files_state.pending_drag_out.take();
+
         FrameDirectives {
             cursor: self.hits.active_cursor(),
             wants_focus,
@@ -2920,6 +2927,7 @@ impl UiApp for NotchApp {
             frame_interval_ms,
             target_display_id: self.settings.selected_display_id.clone(),
             request_redraw: self.convo_thinking || self.voice_live || ask_active_anim,
+            start_file_drag,
         }
     }
 }
