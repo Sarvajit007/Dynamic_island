@@ -17,6 +17,9 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/github/license/kyyyyraa/SelaBar?style=flat-square&color=10b981" alt="Lisensi MIT" />
   </a>
+  <a href="https://sociabuzz.com/kyyyyraa">
+    <img src="https://img.shields.io/badge/Dukung%20Karya-SociaBuzz-f97316?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Dukung di SociaBuzz" />
+  </a>
 </p>
 
 <p align="center">
