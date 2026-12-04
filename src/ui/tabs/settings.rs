@@ -1652,7 +1652,7 @@ pub fn draw_settings(
             } else {
                 "Connected to github.com/kyyyyraa/SelaBar"
             };
-            let btns_w = 154.0;
+            let btns_w = 216.0;
             let text_w = (uw - btns_w - 8.0).max(110.0);
             let head_r = Rect::new(ux, y + 6.0, text_w, 20.0);
             let head_h = hits.register(
@@ -1693,8 +1693,20 @@ pub fn draw_settings(
             if draw_pill_btn(
                 d2d,
                 hits,
+                "set_upd_star_btn",
+                Rect::new(ux + uw - 216.0, y + 14.0, 58.0, 24.0),
+                "★ Star",
+                false,
+                Some(Color::rgb(251, 191, 36)),
+                input,
+            ) {
+                system::open_url_async(updater::REPO_URL);
+            }
+            if draw_pill_btn(
+                d2d,
+                hits,
                 "set_upd_repo_btn",
-                Rect::new(ux + uw - 154.0, y + 14.0, 56.0, 24.0),
+                Rect::new(ux + uw - 152.0, y + 14.0, 52.0, 24.0),
                 "Repo",
                 false,
                 None,
@@ -1711,7 +1723,7 @@ pub fn draw_settings(
                 d2d,
                 hits,
                 "set_upd_check",
-                Rect::new(ux + uw - 92.0, y + 14.0, 92.0, 24.0),
+                Rect::new(ux + uw - 94.0, y + 14.0, 94.0, 24.0),
                 chk_label,
                 false,
                 None,

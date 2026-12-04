@@ -45,6 +45,10 @@ pub enum PopupState {
     WhisperSetup {
         expires_at_ms: u64,
     },
+    UpdateAvailable {
+        info: crate::backend::updater::UpdateReleaseInfo,
+        expires_at_ms: u64,
+    },
     Approval {
         req: ApprovalRequest,
         expires_at_ms: u64,
@@ -110,6 +114,7 @@ impl PopupState {
             } => false,
             PopupState::Voice { expires_at_ms, .. }
             | PopupState::WhisperSetup { expires_at_ms }
+            | PopupState::UpdateAvailable { expires_at_ms, .. }
             | PopupState::Approval { expires_at_ms, .. }
             | PopupState::Capture { expires_at_ms, .. }
             | PopupState::Reminder { expires_at_ms, .. }
@@ -143,6 +148,7 @@ pub struct PopupAction {
     pub switch_to_ask: bool,
     pub open_chat: bool,
     pub open_voice_settings: bool,
+    pub open_update_settings: bool,
     pub open_files: bool,
     pub open_calendar: bool,
     pub show_toast_clipboard: bool,
@@ -428,6 +434,7 @@ pub fn popup_target_size(
             }
         }
         PopupState::WhisperSetup { .. } => (420.0, 96.0),
+        PopupState::UpdateAvailable { .. } => (420.0, 96.0),
         PopupState::Approval { req, .. } => {
             let det_st = TextStyle::default().size(11.0).line_height(15.0);
             let dh = if req.detail.trim().is_empty() {
@@ -1748,6 +1755,140 @@ pub fn draw_popup(
             );
         }
 
+        PopupState::UpdateAvailable { info, .. } => {
+            let is_id = settings.is_id();
+            let pad_x = 14.0;
+            let top_y = notch_rect.y + if privacy.mic || privacy.camera { 20.0 } else { 14.0 };
+            let comp_r = Rect::new(notch_rect.x + pad_x, top_y, 44.0, 44.0);
+            comp_state.mood = CompanionMood::Idle;
+            let upd_comp_clicked = comp_renderer.draw(
+                d2d,
+                hits,
+                "upd_comp",
+                comp_r,
+                44.0,
+                &settings.avatar,
+                settings.accent_hex(),
+                custom_photo,
+                comp_state,
+                input,
+            );
+            CompanionRenderer::cycle_avatar_on_click(
+                upd_comp_clicked,
+                settings,
+                custom_photo,
+                &svc.store,
+                &svc.ui,
+            );
+
+            let btn_w = 84.0;
+            let btn_h = 26.0;
+            let btn_x = notch_rect.right() - pad_x - btn_w;
+
+            // Update button (top right: solid white pill -> opens App Updates in Settings)
+            let upd_r = Rect::new(btn_x, top_y + 2.0, btn_w, btn_h);
+            let uh = hits.register(
+                "upd_pop_open",
+                upd_r,
+                CursorKind::Pointer,
+                Some(
+                    crate::state::tr(
+                        is_id,
+                        "Open App Updates in Settings",
+                        "Buka Update Aplikasi di Settings",
+                    )
+                    .to_string(),
+                ),
+                input,
+            );
+            d2d.fill_rounded_rect(
+                upd_r,
+                13.0,
+                Color::white(if uh.hovered { 0.88 } else { 1.0 }),
+            );
+            d2d.draw_text(
+                crate::state::tr(is_id, "Update", "Perbarui"),
+                upd_r,
+                &TextStyle::default()
+                    .size(11.0)
+                    .semibold()
+                    .color(Color::rgb(0, 0, 0))
+                    .center()
+                    .vcenter()
+                    .nowrap(),
+            );
+            if uh.clicked {
+                act.open_update_settings = true;
+                act.dismiss = true;
+            }
+
+            // Later button (bottom right: outlined dark pill -> dismiss)
+            let later_r = Rect::new(btn_x, upd_r.bottom() + 6.0, btn_w, btn_h);
+            let lh = hits.register("upd_pop_later", later_r, CursorKind::Pointer, None, input);
+            if lh.hovered {
+                d2d.fill_rounded_rect(later_r, 13.0, Color::white(0.08));
+            }
+            d2d.stroke_rounded_rect(
+                later_r,
+                13.0,
+                1.0,
+                Color::white(if lh.hovered { 0.36 } else { 0.20 }),
+            );
+            d2d.draw_text(
+                crate::state::tr(is_id, "Later", "Nanti"),
+                later_r,
+                &TextStyle::default()
+                    .size(11.0)
+                    .semibold()
+                    .color(Color::white(0.90))
+                    .center()
+                    .vcenter()
+                    .nowrap(),
+            );
+            if lh.clicked {
+                act.dismiss = true;
+            }
+
+            let mid_x = comp_r.right() + 10.0;
+            let mid_w = (btn_x - mid_x - 10.0).max(120.0);
+            d2d.draw_text(
+                crate::state::tr(is_id, "UPDATE AVAILABLE", "UPDATE TERSEDIA"),
+                Rect::new(mid_x, top_y, mid_w, 13.0),
+                &TextStyle::default()
+                    .size(9.0)
+                    .bold()
+                    .color(Color::rgba(110, 231, 183, 0.92))
+                    .vcenter()
+                    .nowrap(),
+            );
+            d2d.draw_text(
+                &format!(
+                    "SelaBar v{} {}",
+                    info.version,
+                    crate::state::tr(is_id, "is ready!", "siap dipasang!")
+                ),
+                Rect::new(mid_x, top_y + 15.0, mid_w, 18.0),
+                &TextStyle::default()
+                    .size(13.0)
+                    .semibold()
+                    .color(Color::white(1.0))
+                    .vcenter()
+                    .ellipsis(),
+            );
+            d2d.draw_text(
+                crate::state::tr(
+                    is_id,
+                    "Click Update to download & install from GitHub.",
+                    "Klik Perbarui untuk unduh & pasang dari GitHub.",
+                ),
+                Rect::new(mid_x, top_y + 35.0, mid_w, 32.0),
+                &TextStyle::default()
+                    .size(11.0)
+                    .line_height(15.0)
+                    .color(Color::white(0.58)),
+            );
+        }
+
         PopupState::Approval { req, .. } => {
             let pad_x = 14.0;
             let top_y = notch_rect.y + if privacy.mic || privacy.camera { 20.0 } else { 14.0 };
@@ -3034,6 +3175,7 @@ pub fn draw_popup(
                 act.dismiss = true;
             }
             PopupState::WhisperSetup { .. }
+            | PopupState::UpdateAvailable { .. }
             | PopupState::AgentCalendarAlert { .. }
             | PopupState::Meeting { .. }
             | PopupState::Reminder { .. }

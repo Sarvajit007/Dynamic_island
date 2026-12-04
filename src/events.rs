@@ -367,6 +367,7 @@ pub enum UiEvent {
         outcome: crate::backend::updater::UpdateCheckOutcome,
     },
     UpdateDownloadDone { ok: bool, msg: String },
+    OpenUpdateSettings,
     BatteryUpdated(BatteryState),
     NetworkChanged { connected: bool },
     LiveUsageUpdated(LiveUsage),

@@ -38,7 +38,11 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 <p align="center">
   <a href="https://github.com/kyyyyraa/SelaBar/releases/latest"><strong>⬇ Unduh SelaBar v0.3.1</strong></a> &nbsp;•&nbsp;
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/download/v0.3.0/SelaBar-v0.3.0-Launch-16x9.mp4">Unduh Video Kualitas Penuh (MP4 1080p60)</a>
+  <a href="https://github.com/kyyyyraa/SelaBar/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
+</p>
+
+<p align="center">
+  <em>Kalau SelaBar berguna buat workflow kamu, jangan lupa klik ⭐ <strong>Star</strong> di GitHub supaya makin banyak yang menemukan proyek ini!</em>
 </p>
 
 ---

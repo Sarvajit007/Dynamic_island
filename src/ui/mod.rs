@@ -100,6 +100,7 @@ pub struct NotchApp {
     live_usage: LiveUsage,
     ai_limits: Vec<AiLimitItem>,
     update_available: Option<crate::backend::updater::UpdateReleaseInfo>,
+    last_notified_update_version: String,
     hotkey_failures: Vec<String>,
     convo_thinking: bool,
     convo_live_cmd: String,
@@ -231,6 +232,7 @@ impl NotchApp {
             live_usage: LiveUsage::default(),
             ai_limits: Vec::new(),
             update_available: None,
+            last_notified_update_version: String::new(),
             hotkey_failures: Vec::new(),
             convo_thinking: false,
             convo_live_cmd: String::new(),
@@ -1499,7 +1501,59 @@ impl UiApp for NotchApp {
                         self.settings_state.update_status =
                             format!("New version v{} available on GitHub.", info.version);
                         self.settings_state.update_info = Some(info.clone());
-                        self.update_available = Some(info);
+                        self.update_available = Some(info.clone());
+                        if self.last_notified_update_version != info.version {
+                            self.last_notified_update_version = info.version.clone();
+                            let is_id = self.settings.is_id();
+                            let title = format!("SelaBar v{}", info.version);
+                            let already_listed = self.notifs.iter().any(|n| {
+                                n.launch == "selabar://update" && n.title == title
+                            });
+                            if !already_listed {
+                                let mut next = self.notifs.clone();
+                                next.insert(
+                                    0,
+                                    NotifEntry {
+                                        app: "SelaBar".to_string(),
+                                        raw_app: "SelaBar".to_string(),
+                                        title,
+                                        body: crate::state::tr(
+                                            is_id,
+                                            "New update is available on GitHub — click Open to install.",
+                                            "Update baru tersedia di GitHub — klik Open untuk memasang.",
+                                        )
+                                        .to_string(),
+                                        launch: "selabar://update".to_string(),
+                                        profile: String::new(),
+                                        site: String::new(),
+                                        chat: String::new(),
+                                        jid: String::new(),
+                                        logo: String::new(),
+                                        at: now_unix_ms(),
+                                        read: false,
+                                        actions: Vec::new(),
+                                        inputs: Vec::new(),
+                                    },
+                                );
+                                if next.len() > 50 {
+                                    next.truncate(50);
+                                }
+                                if let Ok(v) = serde_json::to_value(next) {
+                                    self.svc.store.set(Some(&self.svc.ui), "dnNotifList", v);
+                                }
+                            }
+                            if !manual
+                                && !self.settings.dnd
+                                && !self.is_voice_busy()
+                                && !self.is_assistant_overlay_active()
+                                && matches!(self.popup, PopupState::None)
+                            {
+                                self.popup = PopupState::UpdateAvailable {
+                                    info,
+                                    expires_at_ms: now_ms + 14_000,
+                                };
+                            }
+                        }
                     }
                     crate::backend::updater::UpdateCheckOutcome::UpToDate { current, latest } => {
                         self.update_available = None;
@@ -1531,6 +1585,16 @@ impl UiApp for NotchApp {
                 if ok {
                     crate::backend::logfile::append("[updater] installer spawned cleanly");
                 }
+            }
+            UiEvent::OpenUpdateSettings => {
+                self.popup = PopupState::None;
+                self.hits.focused_input = None;
+                self.is_open = true;
+                self.active_tab = ActiveTab::Settings;
+                self.settings_state.section = SettingsSection::General;
+                self.settings_state.scroll.offset = 0.0;
+                self.settings_state.scroll.target = 0.0;
+                self.close_after_ms = None;
             }
 
             UiEvent::BatteryUpdated(b) => {
@@ -2296,6 +2360,15 @@ impl UiApp for NotchApp {
                 self.is_open = true;
                 self.active_tab = ActiveTab::Settings;
                 self.settings_state.section = SettingsSection::Voice;
+                self.settings_state.scroll.offset = 0.0;
+                self.settings_state.scroll.target = 0.0;
+                self.close_after_ms = None;
+            } else if pact.open_update_settings {
+                self.popup = PopupState::None;
+                self.hits.focused_input = None;
+                self.is_open = true;
+                self.active_tab = ActiveTab::Settings;
+                self.settings_state.section = SettingsSection::General;
                 self.settings_state.scroll.offset = 0.0;
                 self.settings_state.scroll.target = 0.0;
                 self.close_after_ms = None;

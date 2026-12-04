@@ -1,7 +1,7 @@
 use crate::backend::notif;
 use crate::backend::store::StoreManager;
 use crate::backend::system;
-use crate::events::UiSender;
+use crate::events::{UiEvent, UiSender};
 use crate::state::{now_unix_ms, NotifEntry, Settings};
 use crate::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
 use crate::ui::icons::IconId;
@@ -450,22 +450,26 @@ fn open_notif_item(
     ui: &UiSender,
     rt: &tokio::runtime::Handle,
 ) {
-    let hint = if n.raw_app.trim().is_empty() {
-        n.app.clone()
+    if n.launch == "selabar://update" {
+        ui.send(UiEvent::OpenUpdateSettings);
     } else {
-        n.raw_app.clone()
-    };
-    let url = notif::target_url_of(&n.launch, &n.jid, &n.site);
-    let prof = if n.profile.trim().is_empty() {
-        notif::parse_profile(&n.launch)
-    } else {
-        n.profile.clone()
-    };
-    let launch = n.launch.clone();
-    let sender = n.title.clone();
-    rt.spawn(async move {
-        system::notif_open_rich(&hint, &launch, &url, &prof, &sender).await;
-    });
+        let hint = if n.raw_app.trim().is_empty() {
+            n.app.clone()
+        } else {
+            n.raw_app.clone()
+        };
+        let url = notif::target_url_of(&n.launch, &n.jid, &n.site);
+        let prof = if n.profile.trim().is_empty() {
+            notif::parse_profile(&n.launch)
+        } else {
+            n.profile.clone()
+        };
+        let launch = n.launch.clone();
+        let sender = n.title.clone();
+        rt.spawn(async move {
+            system::notif_open_rich(&hint, &launch, &url, &prof, &sender).await;
+        });
+    }
     let mut next = notifs.to_vec();
     if let Some(item) = next.get_mut(idx) {
         item.read = true;
