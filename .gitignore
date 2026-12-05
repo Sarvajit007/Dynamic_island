@@ -1,4 +1,4 @@
-# Rust build cache & artifacts (kept on disk, never committed)
+# Cloud build cache & artifacts (kept on disk, never committed)
 target/
 dist/
 *.exe
