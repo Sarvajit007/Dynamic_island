@@ -524,7 +524,7 @@ async fn run_download_job(
         .map_err(|e| DownloadOutcome::Failed(format!("buat folder Cloud: {}", e)))?;
 
     let client = reqwest::Client::builder()
-        .user_agent("Cloud/0.3.1")
+        .user_agent("Cloud/0.3.2")
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(35))
         .build()

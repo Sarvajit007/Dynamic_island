@@ -228,8 +228,11 @@ impl WindowWatcher {
                     last_exam_scan = std::time::Instant::now();
                 }
                 let exam_open = cached_exam_open || fg_is_exam;
+                let is_browser = browsers.contains(fg.exe.as_str());
 
-                let hide = hide_fullscreen && fg.fullscreen && !exam_open;
+                // Keep Cloud visible over browser F11/fullscreen pages. Fullscreen games,
+                // media players, and other non-browser apps still hide the overlay.
+                let hide = hide_fullscreen && fg.fullscreen && !is_browser && !exam_open;
                 if hide {
                     if !is_hidden_clone.swap(true, Ordering::Relaxed) {
                         unsafe { ShowWindow(hwnd.0 as HWND, SW_HIDE); }
@@ -246,7 +249,6 @@ impl WindowWatcher {
                     };
                 }
 
-                let is_browser = browsers.contains(fg.exe.as_str());
                 let should_tuck = !hide && (exam_open || (tuck_browsers && is_browser));
                 let was_tucked = is_tucked_clone.load(Ordering::Relaxed);
 
