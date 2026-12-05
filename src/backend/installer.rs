@@ -204,7 +204,7 @@ pub fn register_windows_uninstall(exe_path: &Path) -> Result<(), String> {
             Some("QuietUninstallString"),
             &format!("\"{}\" --uninstall --quiet", exe_str),
         );
-        reg_set_sz(hkey, Some("URLInfoAbout"), "https://github.com/Sarvajit007/Dynamic_island");
+        reg_set_sz(hkey, Some("URLInfoAbout"), "https://github.com/Sarvajit007/cloud_island");
         reg_set_dword(hkey, "EstimatedSize", size_kb);
         reg_set_dword(hkey, "NoModify", 1);
         reg_set_dword(hkey, "NoRepair", 1);

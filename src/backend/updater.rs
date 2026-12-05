@@ -5,9 +5,9 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const REPO_URL: &str = "https://github.com/Sarvajit007/Dynamic_island";
+pub const REPO_URL: &str = "https://github.com/Sarvajit007/cloud_island";
 pub const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/Sarvajit007/Dynamic_island/releases/latest";
+    "https://api.github.com/repos/Sarvajit007/cloud_island/releases/latest";
 
 const MAX_UPDATE_BYTES: u64 = 150 * 1024 * 1024;
 const MIN_EXE_BYTES: u64 = 200_000;
@@ -477,12 +477,12 @@ mod tests {
 
     #[test]
     fn github_url_allowlist_blocks_spoofing_and_non_https() {
-        assert!(is_allowed_github_url("https://github.com/Sarvajit007/Dynamic_island/releases/latest"));
-        assert!(is_allowed_github_url("https://api.github.com/repos/Sarvajit007/Dynamic_island/releases/latest"));
+        assert!(is_allowed_github_url("https://github.com/Sarvajit007/cloud_island/releases/latest"));
+        assert!(is_allowed_github_url("https://api.github.com/repos/Sarvajit007/cloud_island/releases/latest"));
         assert!(is_allowed_github_url("https://objects.githubusercontent.com/github-production-release-asset/123/Cloud-Setup.exe"));
         assert!(is_allowed_github_url("https://release-assets.githubusercontent.com/abc.exe"));
 
-        assert!(!is_allowed_github_url("http://github.com/Sarvajit007/Dynamic_island"));
+        assert!(!is_allowed_github_url("http://github.com/Sarvajit007/cloud_island"));
         assert!(!is_allowed_github_url("https://github.com@evil.com/payload.exe"));
         assert!(!is_allowed_github_url("https://evilgithub.com/payload.exe"));
         assert!(!is_allowed_github_url("https://.githubusercontent.com/x.exe"));
@@ -504,17 +504,17 @@ mod tests {
         let assets = vec![
             ReleaseAssetCandidate {
                 name: "Cloud-v0.2.0-win64-portable.zip".to_string(),
-                browser_download_url: "https://github.com/Sarvajit007/Dynamic_island/releases/download/v0.2.0/Cloud-v0.2.0-win64-portable.zip".to_string(),
+                browser_download_url: "https://github.com/Sarvajit007/cloud_island/releases/download/v0.2.0/Cloud-v0.2.0-win64-portable.zip".to_string(),
                 size: 5_500_000,
             },
             ReleaseAssetCandidate {
                 name: "Cloud-v0.2.0-Setup.exe".to_string(),
-                browser_download_url: "https://github.com/Sarvajit007/Dynamic_island/releases/download/v0.2.0/Cloud-v0.2.0-Setup.exe".to_string(),
+                browser_download_url: "https://github.com/Sarvajit007/cloud_island/releases/download/v0.2.0/Cloud-v0.2.0-Setup.exe".to_string(),
                 size: 7_500_000,
             },
             ReleaseAssetCandidate {
                 name: "Cloud.exe".to_string(),
-                browser_download_url: "https://github.com/Sarvajit007/Dynamic_island/releases/download/v0.2.0/Cloud.exe".to_string(),
+                browser_download_url: "https://github.com/Sarvajit007/cloud_island/releases/download/v0.2.0/Cloud.exe".to_string(),
                 size: 13_500_000,
             },
         ];
@@ -532,19 +532,19 @@ mod tests {
     #[test]
     fn extract_tag_from_release_redirect_parses_semver_tags() {
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/Sarvajit007/Dynamic_island/releases/tag/v0.2.1"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/cloud_island/releases/tag/v0.2.1"),
             Some("v0.2.1".to_string())
         );
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/Sarvajit007/Dynamic_island/releases/tag/0.3.0?ref=latest"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/cloud_island/releases/tag/0.3.0?ref=latest"),
             Some("0.3.0".to_string())
         );
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/Sarvajit007/Dynamic_island/releases"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/cloud_island/releases"),
             None
         );
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/Sarvajit007/Dynamic_island/releases/tag/not-a-ver"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/cloud_island/releases/tag/not-a-ver"),
             None
         );
     }

@@ -247,7 +247,7 @@ pub fn draw_settings(
         "set_github",
         ver_r,
         CursorKind::Pointer,
-        Some("Open Cloud GitHub repository (github.com/Sarvajit007/Dynamic_island)".to_string()),
+        Some("Open Cloud GitHub repository (github.com/Sarvajit007/cloud_island)".to_string()),
         input,
     );
     if ver_h.hovered {
@@ -1650,7 +1650,7 @@ pub fn draw_settings(
             } else if state.update_checking {
                 "Checking latest release on GitHub..."
             } else {
-                "Connected to github.com/Sarvajit007/Dynamic_island"
+                "Connected to github.com/Sarvajit007/cloud_island"
             };
             let btns_w = 216.0;
             let text_w = (uw - btns_w - 8.0).max(110.0);
@@ -1659,7 +1659,7 @@ pub fn draw_settings(
                 "set_upd_repo_head",
                 head_r,
                 CursorKind::Pointer,
-                Some("Open Cloud GitHub repository (github.com/Sarvajit007/Dynamic_island)".to_string()),
+                Some("Open Cloud GitHub repository (github.com/Sarvajit007/cloud_island)".to_string()),
                 input,
             );
             d2d.draw_text(
