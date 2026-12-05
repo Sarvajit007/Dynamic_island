@@ -32,10 +32,6 @@
 
 ---
 
-## Video Peluncuran Cloud v0.3.0
-
-https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
-
 <p align="center">
   <a href="https://github.com/Sarvajit007/Dynamic_island/releases/latest"><strong>⬇ Unduh Cloud v0.3.1</strong></a> &nbsp;•&nbsp;
   <a href="https://github.com/Sarvajit007/Dynamic_island/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
