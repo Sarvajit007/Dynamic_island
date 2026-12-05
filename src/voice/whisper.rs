@@ -16,7 +16,7 @@ pub fn runtime_roots() -> Vec<PathBuf> {
             list.push(p);
         }
     };
-    for env_key in ["SELABAR_RUNTIME_DIR", "DESKNOTCH_RUNTIME_DIR"] {
+    for env_key in ["CLOUD_RUNTIME_DIR", "DESKNOTCH_RUNTIME_DIR"] {
         if let Ok(custom) = std::env::var(env_key) {
             if !custom.trim().is_empty() {
                 push_uniq(&mut roots, PathBuf::from(custom));

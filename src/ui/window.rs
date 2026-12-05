@@ -466,7 +466,7 @@ impl<A: UiApp> WindowHost<A> {
         }
 
         // 4. Screenshot display affinity
-        let allow_capture = ["SELABAR_ALLOW_CAPTURE", "DESKNOTCH_ALLOW_CAPTURE"]
+        let allow_capture = ["CLOUD_ALLOW_CAPTURE", "DESKNOTCH_ALLOW_CAPTURE"]
             .into_iter()
             .any(|k| {
                 std::env::var(k)

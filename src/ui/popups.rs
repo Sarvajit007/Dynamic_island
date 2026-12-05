@@ -3221,7 +3221,7 @@ pub fn approval_provider_badge(req: &ApprovalRequest, is_internal: bool) -> (Str
         || src_low == "cloud ai"
         || src_low == "cloud"
     {
-        return ("SELABAR AI".to_string(), Color::rgb(249, 115, 22));
+        return ("CLOUD AI".to_string(), Color::rgb(249, 115, 22));
     }
     if !req.source.trim().is_empty() {
         return (req.source.trim().to_uppercase(), Color::rgb(56, 189, 248));
@@ -3265,7 +3265,7 @@ mod tests {
             tool: "shell".into(),
             ..Default::default()
         };
-        assert_eq!(approval_provider_badge(&local, true).0, "SELABAR AI");
+        assert_eq!(approval_provider_badge(&local, true).0, "CLOUD AI");
 
         let fb = ApprovalRequest::default();
         assert_eq!(approval_provider_badge(&fb, false).0, "EXTERNAL AI");
