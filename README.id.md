@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sarvajit007/SelaBar/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Sarvajit007/SelaBar?style=flat-square&color=0284c7&label=Release" alt="Rilis Terbaru" />
+  <a href="https://github.com/Sarvajit007/Dynamic_island/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Sarvajit007/Dynamic_island?style=flat-square&color=0284c7&label=Release" alt="Rilis Terbaru" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9?style=flat-square" alt="Platform Windows 10/11" />
   <img src="https://img.shields.io/badge/Dibangun%20dengan-Rust%20%2B%20Direct2D-ea580c?style=flat-square" alt="Dibangun dengan Rust + Direct2D" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/Sarvajit007/SelaBar?style=flat-square&color=10b981" alt="Lisensi MIT" />
+    <img src="https://img.shields.io/github/license/Sarvajit007/Dynamic_island?style=flat-square&color=10b981" alt="Lisensi MIT" />
   </a>
   <a href="https://sociabuzz.com/kyyyyraa">
     <img src="https://img.shields.io/badge/Dukung%20Karya-SociaBuzz-f97316?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Dukung di SociaBuzz" />
@@ -37,8 +37,8 @@
 https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 <p align="center">
-  <a href="https://github.com/Sarvajit007/SelaBar/releases/latest"><strong>⬇ Unduh Cloud v0.3.1</strong></a> &nbsp;•&nbsp;
-  <a href="https://github.com/Sarvajit007/SelaBar/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
+  <a href="https://github.com/Sarvajit007/Dynamic_island/releases/latest"><strong>⬇ Unduh Cloud v0.3.1</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/Sarvajit007/Dynamic_island/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
 </p>
 
 <p align="center">
@@ -106,7 +106,7 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 ## Cara Download & Menjalankan (GitHub Releases)
 
-1. **Rekomendasi (Installer)**: Unduh **`Cloud-v0.3.1-Setup.exe`** dari halaman [GitHub Releases](https://github.com/Sarvajit007/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\Cloud`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
+1. **Rekomendasi (Installer)**: Unduh **`Cloud-v0.3.1-Setup.exe`** dari halaman [GitHub Releases](https://github.com/Sarvajit007/Dynamic_island/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\Cloud`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
 2. **Opsi Portabel**: Unduh **`Cloud-v0.3.1-win64-portable.zip`** atau **`Cloud.exe`** langsung.
 3. *(Opsional)* Untuk mengaktifkan input suara offline (Whisper), tekan `Ctrl+Alt+V` lalu pilih **Download** → pilih versi **CPU (~190 MB)** atau **CUDA (~882 MB)**.
 4. Buka **Settings → General** untuk mengisi Google Gemini (AI Studio API Key), endpoint OpenAI-Compatible, dan/atau Local Router milikmu, serta Mode Akses (**Auto / Manual**).
