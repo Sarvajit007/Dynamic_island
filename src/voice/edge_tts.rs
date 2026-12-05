@@ -20,6 +20,8 @@ use tungstenite::Message;
 
 pub const EDGE_VOICE_GADIS_ID: &str = "edge:id-ID-GadisNeural";
 pub const EDGE_VOICE_ARDI_ID: &str = "edge:id-ID-ArdiNeural";
+pub const EDGE_VOICE_JENNY_ID: &str = "edge:en-US-JennyNeural";
+pub const EDGE_VOICE_GUY_ID: &str = "edge:en-US-GuyNeural";
 
 const EDGE_HOST: &str = "speech.platform.bing.com";
 const EDGE_WS_BASE: &str =
@@ -94,9 +96,19 @@ const _CS64_FACTOR: u32 = 0x82893933;
 const _CS64_ADJUSTMENT0: u32 = 0xF2F90B1A;
 const _CS64_ADJUSTMENT1: u32 = 0x0B1A0000;
 
-/// Built-in Indonesian Neural voices served over Microsoft Edge Speech.
+/// Built-in English and Indonesian Neural voices served over Microsoft Edge Speech.
 pub fn builtin_edge_voices() -> Vec<VoiceInfo> {
     vec![
+        VoiceInfo {
+            id: EDGE_VOICE_JENNY_ID.to_string(),
+            name: "Jenny Neural".to_string(),
+            language: "en-US".to_string(),
+        },
+        VoiceInfo {
+            id: EDGE_VOICE_GUY_ID.to_string(),
+            name: "Guy Neural".to_string(),
+            language: "en-US".to_string(),
+        },
         VoiceInfo {
             id: EDGE_VOICE_GADIS_ID.to_string(),
             name: "Gadis Neural".to_string(),
@@ -113,6 +125,8 @@ pub fn builtin_edge_voices() -> Vec<VoiceInfo> {
 /// Resolves an Edge voice short name from either stored `edge:...` IDs or bare short names.
 pub fn edge_short_name_from_id(id: &str) -> Option<&'static str> {
     match id {
+        EDGE_VOICE_JENNY_ID | "en-US-JennyNeural" => Some("en-US-JennyNeural"),
+        EDGE_VOICE_GUY_ID | "en-US-GuyNeural" => Some("en-US-GuyNeural"),
         EDGE_VOICE_GADIS_ID | "id-ID-GadisNeural" => Some("id-ID-GadisNeural"),
         EDGE_VOICE_ARDI_ID | "id-ID-ArdiNeural" => Some("id-ID-ArdiNeural"),
         _ => None,

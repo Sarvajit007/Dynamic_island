@@ -281,11 +281,11 @@ fn is_voice_listening(status: &str) -> bool {
 }
 
 fn is_voice_done(status: &str) -> bool {
-    status.eq_ignore_ascii_case("done") || status.eq_ignore_ascii_case("Selesai")
+    status.eq_ignore_ascii_case("done") || status.eq_ignore_ascii_case("Done")
 }
 
 fn is_voice_error(status: &str) -> bool {
-    status.eq_ignore_ascii_case("error") || status.eq_ignore_ascii_case("Gagal")
+    status.eq_ignore_ascii_case("error") || status.eq_ignore_ascii_case("Error")
 }
 
 fn notif_effective_body<'a>(payload: &'a NotifPayload, buf: &'a mut String) -> &'a str {
@@ -409,7 +409,7 @@ pub fn popup_target_size(
                 let done = is_voice_done(status);
                 let err = is_voice_error(status);
                 let speaking = status.eq_ignore_ascii_case("speaking")
-                    || status.eq_ignore_ascii_case("Berbicara");
+                    || status.eq_ignore_ascii_case("Speaking");
                 let has_quote = !transcript.trim().is_empty();
                 let last_step = steps
                     .iter()
@@ -1246,9 +1246,9 @@ pub fn draw_popup(
         } => {
             let listening = is_voice_listening(status);
             let speaking =
-                status.eq_ignore_ascii_case("speaking") || status.eq_ignore_ascii_case("Berbicara");
+                status.eq_ignore_ascii_case("speaking") || status.eq_ignore_ascii_case("Speaking");
             let transcribing = status.eq_ignore_ascii_case("transcribing")
-                || status.eq_ignore_ascii_case("Mentranskripsi");
+                || status.eq_ignore_ascii_case("Transcribing");
             let done = is_voice_done(status);
             let err = is_voice_error(status);
 

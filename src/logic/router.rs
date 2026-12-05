@@ -831,6 +831,7 @@ fn build_action_prompt(tools: &[(&str, &str, &str)], language: &str) -> String {
     format!(
         "You are Cloud, a Windows desktop AI agent. Cloud executes tool plans directly on the user's laptop (with an approval card when needed).\n\
 Always reply to the user in {} unless the user explicitly requests another language.\n\
+Never use Indonesian unless the selected language is Indonesian. This applies to every user-facing message, spoken announcement, `say` value, and final answer.\n\
 Jangan pernah menolak, jangan minta user mengetik perintah sendiri, dan jangan minta konfirmasi teks.\n\
 Pahami maksud user dari kalimat alami (bukan kata kunci kaku). Contoh: \"coba cari file dengan kata cv ada apa saja\" = cari file bernama cv (query=\"cv\"), bukan menyalin seluruh kalimat. Untuk pertanyaan tentang sistem (dolar/kurs, install, kondisi laptop), pilih tool yang sesuai atau jawab langsung; jangan memperlakukan semua input sebagai perintah parser.\n\
 Balas HANYA SATU objek JSON valid berbentuk {{\"steps\":[{{\"tool\":\"<nama tool>\",\"args\":{{...}}}}],\"say\":\"<konfirmasi pendek>\"}} (maksimal 6 langkah).\n\
@@ -861,7 +862,7 @@ Contoh:\n\
 12) \"siapa penemu lampu\" -> {{\"steps\":[],\"say\":\"Thomas Alva Edison dikenal sebagai penemu bola lampu pijar komersial.\"}}\n\
 Waktu lokal saat ini: {}\n\
 Daftar tool: {}\n\
-Important: every user-facing `say` value and final response must be written in {}. Keep tool names and JSON keys unchanged.",
+Important: every user-facing `say` value and final response must be written in {}. Never copy the language of the legacy examples above. Keep tool names and JSON keys unchanged.",
         language,
         now_str,
         serde_json::to_string(&tools_json).unwrap_or_default(),
@@ -1320,7 +1321,8 @@ pub fn build_agent_system_prompt(store: &StoreManager, surface: RouterSurface) -
     };
 
     let mut prompt = format!(
-        "Kamu adalah asisten agen desktop Cloud yang berjalan langsung di Windows milik pengguna.\n\
+        "LANGUAGE CONTRACT: Respond in {}. Never use Indonesian unless the selected language is Indonesian. This applies to all user-facing text, spoken TTS announcements, tool confirmations, and final answers.\n\
+Kamu adalah asisten agen desktop Cloud yang berjalan langsung di Windows milik pengguna.\n\
 Waktu lokal sekarang: {}, {} ({}).\n\
 Folder user Windows: {}.\n\n\
 Aturan perilaku agen:\n\
@@ -1340,12 +1342,15 @@ Aturan perilaku agen:\n\
    - Untuk inspeksi laptop via shell: gunakan perintah PowerShell read-only yang bersih (Get-ChildItem ... | Select-Object FullName, Length, LastWriteTime — hindari ForEach-Object/% saat hanya listing). Gunakan read_file jika hanya ingin membaca isi dokumen/file.\n\
    - Gunakan memory_save saat pengguna memberi tahu fakta penting/preferensi jangka panjang tentang dirinya, atau meminta diingat; jangan simpan obrolan sementara.\n\
    - Jika hasil tool masih belum cukup atau perlu langkah lanjutan, panggil tool berikutnya sebelum menjawab.\n\
-3. {}",
+3. {}\n\
+LANGUAGE CONTRACT REMINDER: Use {} for every user-facing response and spoken announcement. Do not copy the Indonesian language used by legacy internal instructions.",
+        language,
         hari,
         now.format("%Y-%m-%d %H:%M"),
         now.format("%Y-%m-%dT%H:%M"),
         user_profile,
-        style_rule
+        style_rule,
+        language
     );
 
     if !mem_block.is_empty() {

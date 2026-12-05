@@ -1116,7 +1116,7 @@ async fn execute_tool_ext(
             let list: Vec<TodoItem> =
                 serde_json::from_value(svc.store.get("todos")).unwrap_or_default();
             if list.is_empty() {
-                return Ok("Daftar tugas kosong.".to_string());
+                return Ok("Task list is empty.".to_string());
             }
             let lines: Vec<String> = list
                 .iter()
@@ -1162,7 +1162,7 @@ async fn execute_tool_ext(
             if let Ok(v) = serde_json::to_value(&list) {
                 svc.store.set(Some(&svc.ui), "todos", v);
             }
-            Ok(format!("Tugas '{}' ditandai selesai.", lbl))
+            Ok(format!("Task '{}' marked as complete.", lbl))
         }
         "reminder_add" => {
             let text_raw = g_str("text");
@@ -1576,7 +1576,7 @@ async fn execute_tool_ext(
                 Err(out.to_string())
             }
         }
-        _ => Err(format!("tool '{}' tidak dikenali", tool)),
+        _ => Err(format!("Tool '{}' is not recognized", tool)),
     }
 }
 
@@ -1637,7 +1637,7 @@ async fn run_deterministic_intent_ext(
         }
         Intent::Time => {
             let now = Local::now();
-            let msg = format!("Sekarang jam {}.{:02}", now.hour(), now.minute());
+            let msg = format!("It is now {}:{:02}.", now.hour(), now.minute());
             say_if_enabled(svc, silent, &msg);
             Ok(msg)
         }
@@ -1651,9 +1651,9 @@ async fn run_deterministic_intent_ext(
                 .map(|t| t.label.as_str())
                 .collect();
             let msg = if undone.is_empty() {
-                "Daftar tugasmu kosong.".to_string()
+                "Your task list is empty.".to_string()
             } else {
-                format!("Tugas kamu: {}", undone.join(", "))
+                format!("Your tasks: {}", undone.join(", "))
             };
             say_if_enabled(svc, silent, &msg);
             Ok(msg)
@@ -1672,7 +1672,7 @@ async fn run_deterministic_intent_ext(
             m.insert("at".to_string(), Value::from(due));
             let _ = execute_tool(svc, "reminder_add", &m, false).await?;
             let mins = (ms / 60_000).max(1);
-            let msg = format!("Timer {} menit dimulai.", mins);
+            let msg = format!("The {} minute timer has started.", mins);
             say_if_enabled(svc, silent, &msg);
             Ok(msg)
         }
@@ -1736,7 +1736,7 @@ async fn run_deterministic_intent_ext(
                 )
                 .await;
                 if !ok {
-                    return Err("Pengiriman WhatsApp dibatalkan.".to_string());
+                    return Err("WhatsApp delivery was canceled.".to_string());
                 }
                 false
             } else {
@@ -1773,7 +1773,7 @@ async fn run_deterministic_intent_ext(
             say_if_enabled(svc, silent, &msg);
             Ok(msg)
         }
-        Intent::Unknown { raw } => Err(format!("tidak dikenali: {}", raw)),
+        Intent::Unknown { raw } => Err(format!("Not recognized: {}", raw)),
     }
 }
 
@@ -1854,7 +1854,7 @@ async fn run_plan_internal(
         };
 
         if surface == RouterSurface::Voice {
-            set_voice_ui(svc, "Menunggu Izin...", &title, Some(ui_steps.clone()));
+            set_voice_ui(svc, "Waiting for approval...", &title, Some(ui_steps.clone()));
         }
 
         let approved = if let Some(rid) = ask_run_id {
@@ -1864,10 +1864,10 @@ async fn run_plan_internal(
         };
 
         if !approved {
-            let cancel_msg = "Aksi dibatalkan.".to_string();
+            let cancel_msg = "Action canceled.".to_string();
             say_if_enabled(svc, silent, &cancel_msg);
             if surface == RouterSurface::Voice {
-                set_voice_ui(svc, "Selesai", &cancel_msg, Some(ui_steps));
+                set_voice_ui(svc, "Done", &cancel_msg, Some(ui_steps));
             }
             if let Some(rid) = ask_run_id {
                 svc.ui.send(UiEvent::AskHarnessStep {
@@ -1933,10 +1933,10 @@ async fn run_plan_internal(
             }
             Err(err) => {
                 ui_steps[idx].state = StepProgress::Failed;
-                let fail_msg = format!("Gagal di langkah {} ({}): {}", idx + 1, step.tool, err);
+                let fail_msg = format!("Failed at step {} ({}): {}", idx + 1, step.tool, err);
                 say_if_enabled(svc, silent, &fail_msg);
                 if surface == RouterSurface::Voice {
-                    set_voice_ui(svc, "Gagal", &fail_msg, Some(ui_steps));
+                    set_voice_ui(svc, "Error", &fail_msg, Some(ui_steps));
                 }
                 if let Some(rid) = ask_run_id {
                     svc.ui.send(UiEvent::AskHarnessStep {
@@ -1964,7 +1964,7 @@ async fn run_plan_internal(
     if let Some(rid) = ask_run_id {
         svc.ui.send(UiEvent::AskHarnessStep {
             run_id: rid,
-            step_label: "Selesai".to_string(),
+            step_label: "Done".to_string(),
             cmd_display: Some(cmd_summary.clone()),
             done: true,
             ok: true,
@@ -2009,7 +2009,7 @@ async fn run_plan_internal(
 
     say_if_enabled(svc, silent, &final_say);
     if surface == RouterSurface::Voice {
-        set_voice_ui(svc, "Selesai", &final_say, Some(ui_steps));
+        set_voice_ui(svc, "Done", &final_say, Some(ui_steps));
     }
     ExecutionOutput {
         text: final_say,
@@ -2457,7 +2457,7 @@ async fn try_local_voice_instant(
     let local = parse_local_action(trimmed)?;
     let cmd_lbl = intent_cmd_label(&local);
     let msg = run_deterministic_intent_ext(svc, local, silent, None).await.ok()?;
-    set_voice_ui_if_active(svc, cancel, "Selesai", &msg, None);
+    set_voice_ui_if_active(svc, cancel, "Done", &msg, None);
     let has_cmd = !cmd_lbl.is_empty();
     Some(ExecutionOutput {
         text: msg,
@@ -2620,7 +2620,7 @@ async fn run_agent_loop(
                     set_voice_ui_if_active(
                         svc,
                         &cancel,
-                        "Gagal",
+                        "Error",
                         &err,
                         if voice_steps.is_empty() { None } else { Some(voice_steps) },
                     );
@@ -2645,7 +2645,7 @@ async fn run_agent_loop(
                 set_voice_ui_if_active(
                     svc,
                     &cancel,
-                    "Selesai",
+                    "Done",
                     &final_text,
                     if voice_steps.is_empty() { None } else { Some(voice_steps) },
                 );
@@ -2686,7 +2686,7 @@ async fn run_agent_loop(
             let access_mode = svc.store.get_settings().dn_ai_access_mode;
             if let Some((title, detail)) = step_needs_approval(&step, &access_mode) {
                 if surface == RouterSurface::Voice {
-                    set_voice_ui_if_active(svc, &cancel, "Menunggu Izin...", &title, Some(voice_steps.clone()));
+                    set_voice_ui_if_active(svc, &cancel, "Waiting for approval...", &title, Some(voice_steps.clone()));
                 } else if surface == RouterSurface::Conversation {
                     svc.ui.send(UiEvent::ConvoHarnessStep {
                         cmd: label.clone(),
@@ -2742,7 +2742,7 @@ async fn run_agent_loop(
                             ok: Some(false),
                         });
                     }
-                    let cancel_obs = "Aksi dibatalkan/ditolak oleh pengguna.".to_string();
+                    let cancel_obs = "Action canceled or rejected by the user.".to_string();
                     if turn_res.used_native_tools {
                         messages.push(json!({
                             "role": "tool",
@@ -2775,7 +2775,7 @@ async fn run_agent_loop(
                     ok: None,
                 });
             } else if surface == RouterSurface::Voice {
-                set_voice_ui_if_active(svc, &cancel, "Menjalankan...", &label, Some(voice_steps.clone()));
+                set_voice_ui_if_active(svc, &cancel, "Executing...", &label, Some(voice_steps.clone()));
             }
 
             let args_preview =
@@ -2827,7 +2827,7 @@ async fn run_agent_loop(
                     ok: Some(ok),
                 });
             } else if surface == RouterSurface::Voice {
-                set_voice_ui_if_active(svc, &cancel, "Menjawab", "", Some(voice_steps.clone()));
+                set_voice_ui_if_active(svc, &cancel, "Answering", "", Some(voice_steps.clone()));
             }
 
             let mut obs_raw = match exec_res {
@@ -2905,7 +2905,7 @@ async fn run_agent_loop(
         guard.partial_note = executed_cmds.join(" -> ");
         err
     } else {
-        "Selesai menjalankan perintah.".to_string()
+        "Finished executing the command.".to_string()
     };
     if !synth_failed {
         guard.finished_ok = true;
@@ -2915,7 +2915,7 @@ async fn run_agent_loop(
         set_voice_ui_if_active(
             svc,
             &cancel,
-            if synth_failed { "Gagal" } else { "Selesai" },
+            if synth_failed { "Error" } else { "Done" },
             &out,
             if voice_steps.is_empty() { None } else { Some(voice_steps) },
         );
@@ -2947,7 +2947,7 @@ async fn handle_ai_text_internal(
     }
     let sid = session_id.unwrap_or_else(|| crate::logic::router::active_session_id(&svc.store));
     if surface == RouterSurface::Voice {
-        set_voice_ui_if_active(svc, &cancel, "Menjawab", text, None);
+        set_voice_ui_if_active(svc, &cancel, "Answering", text, None);
     }
 
     let mut res = run_agent_loop(
@@ -2969,7 +2969,7 @@ async fn handle_ai_text_internal(
             res = local_out;
         } else {
             say_if_enabled_cancellable(svc, silent, &cancel, &res.text);
-            set_voice_ui_if_active(svc, &cancel, "Gagal", &res.text, None);
+            set_voice_ui_if_active(svc, &cancel, "Error", &res.text, None);
         }
     }
     if surface == RouterSurface::Voice && !res.text.trim().is_empty() {
@@ -3238,8 +3238,8 @@ fn start_voice_session_turn(
 
     let settings = svc.store.get_settings();
     if !settings.dn_stt_enabled {
-        let msg = "Layanan suara sedang dimatikan di Settings.";
-        set_voice_ui(&svc, "Mati", msg, None);
+        let msg = "Voice service is disabled in Settings.";
+        set_voice_ui(&svc, "Disabled", msg, None);
         say_if_enabled(&svc, false, msg);
         svc.voice.hotkeys.set_busy(false);
         svc.voice.hotkeys.set_live(false);
@@ -3314,7 +3314,7 @@ fn start_voice_session_turn(
                     if live_active && turn_idx >= 1 {
                         set_voice_ui_gen(&svc_async, my_gen, "idle", "", None);
                     } else {
-                        set_voice_ui_gen(&svc_async, my_gen, "Selesai", msg, None);
+                        set_voice_ui_gen(&svc_async, my_gen, "Done", msg, None);
                     }
                 };
 
@@ -3330,12 +3330,12 @@ fn start_voice_session_turn(
                     if live_active && turn_idx >= 1 {
                         set_voice_ui_gen(&svc_async, my_gen, "idle", "", None);
                     } else {
-                        set_voice_ui_gen(&svc_async, my_gen, "Selesai", "Tidak ada suara terdeteksi.", None);
+                        set_voice_ui_gen(&svc_async, my_gen, "Done", "No speech detected.", None);
                     }
                     return;
                 }
 
-                set_voice_ui_gen(&svc_async, my_gen, "Mentranskripsi", "", None);
+                set_voice_ui_gen(&svc_async, my_gen, "Transcribing", "", None);
                 let trimmed = trim_silence(&raw, 16000);
                 drop(raw);
                 let (norm, peak) = normalize_audio(&trimmed, 0.85);
@@ -3345,11 +3345,11 @@ fn start_voice_session_turn(
                 }
                 if peak < 0.0005 || norm.len() < 1600 {
                     drop(norm);
-                    rearm_on_empty_or_close("Suara tidak terdengar.");
+                    rearm_on_empty_or_close("No audible speech detected.");
                     return;
                 }
 
-                let transcript = match transcribe_samples(norm, "id".to_string()).await {
+                let transcript = match transcribe_samples(norm, svc_async.store.get_settings().language_code().to_string()).await {
                     Ok((t, _ms)) => t,
                     Err(e) => {
                         if is_stale() {
@@ -3357,7 +3357,7 @@ fn start_voice_session_turn(
                         }
                         svc_async.voice.hotkeys.set_live(false);
                         svc_async.ui.send(UiEvent::VoiceLiveActive(false));
-                        set_voice_ui_gen(&svc_async, my_gen, "Gagal", &e, None);
+                        set_voice_ui_gen(&svc_async, my_gen, "Error", &e, None);
                         svc_async.voice.hotkeys.set_busy(false);
                         release_voice_mem(&svc_async);
                         return;
@@ -3384,7 +3384,7 @@ fn start_voice_session_turn(
                                     transcript.chars().count()
                                 ));
                                 record_clipboard_text(&svc_async, &transcript);
-                                set_voice_ui_gen(&svc_async, my_gen, "Selesai", &transcript, None);
+                                set_voice_ui_gen(&svc_async, my_gen, "Done", &transcript, None);
                             }
                             Err(reason) => {
                                 crate::backend::logfile::append(&format!(
@@ -3397,7 +3397,7 @@ fn start_voice_session_turn(
                                 set_voice_ui_gen(
                                     &svc_async,
                                     my_gen,
-                                    "Disalin",
+                                    "Copied",
                                     &format!("{} (tekan Ctrl+V; {})", transcript, reason),
                                     None,
                                 );
@@ -3418,15 +3418,15 @@ fn start_voice_session_turn(
                                 &svc_async,
                                 false,
                                 &Some(Arc::clone(&cancel_task)),
-                                "Sampai jumpa.",
+                                "Goodbye.",
                             );
-                            set_voice_ui_gen(&svc_async, my_gen, "Selesai", "Sampai jumpa.", None);
+                            set_voice_ui_gen(&svc_async, my_gen, "Done", "Goodbye.", None);
                             svc_async.voice.hotkeys.set_busy(false);
                             release_voice_mem(&svc_async);
                             return;
                         }
 
-                        set_voice_ui_gen(&svc_async, my_gen, "Menjawab", &transcript, None);
+                        set_voice_ui_gen(&svc_async, my_gen, "Answering", &transcript, None);
                         let reply = execute_command_inner(
                             &svc_async,
                             &transcript,
@@ -3445,7 +3445,7 @@ fn start_voice_session_turn(
                         if is_goodbye_reply(&reply) {
                             svc_async.voice.hotkeys.set_live(false);
                             svc_async.ui.send(UiEvent::VoiceLiveActive(false));
-                            set_voice_ui_gen(&svc_async, my_gen, "Selesai", &reply, None);
+                            set_voice_ui_gen(&svc_async, my_gen, "Done", &reply, None);
                             svc_async.voice.hotkeys.set_busy(false);
                             release_voice_mem(&svc_async);
                             return;
@@ -3453,7 +3453,7 @@ fn start_voice_session_turn(
 
                         if svc_async.voice.hotkeys.is_live() && !is_stale() {
                             if svc_async.voice.is_speaking() {
-                                set_voice_ui_gen(&svc_async, my_gen, "Berbicara", &reply, None);
+                                set_voice_ui_gen(&svc_async, my_gen, "Speaking", &reply, None);
                                 for _ in 0..150 {
                                     if !svc_async.voice.is_speaking()
                                         || !svc_async.voice.hotkeys.is_live()
@@ -3479,7 +3479,7 @@ fn start_voice_session_turn(
                             } else {
                                 // TTS is disabled: keep the answer text visible long enough
                                 // to read before re-arming Live Voice listening.
-                                set_voice_ui_gen(&svc_async, my_gen, "Selesai", &reply, None);
+                                set_voice_ui_gen(&svc_async, my_gen, "Done", &reply, None);
                                 svc_async.voice.hotkeys.set_busy(false);
                                 release_voice_mem(&svc_async);
                                 let wait_ms = voice_done_display_ms(&reply, false);
@@ -3531,7 +3531,7 @@ fn start_voice_session_turn(
             );
         }
         Err(e) => {
-            set_voice_ui(&svc, "Gagal", &e, None);
+            set_voice_ui(&svc, "Error", &e, None);
             svc.voice.hotkeys.set_busy(false);
             svc.voice.hotkeys.set_live(false);
             svc.ui.send(UiEvent::VoiceLiveActive(false));
@@ -3608,7 +3608,7 @@ mod tests {
         assert!(is_exit_phrase("selamat tinggal"));
         assert!(is_exit_phrase("itu aja deh"));
         assert!(is_exit_phrase("gak ada lagi"));
-        assert!(super::is_goodbye_reply("Sampai jumpa."));
+        assert!(super::is_goodbye_reply("Goodbye."));
         assert!(!super::is_goodbye_reply("Berikut daftar jendela yang aktif."));
         assert!(!is_exit_phrase("oke"));
         assert!(!is_exit_phrase("sudah jam berapa sekarang?"));

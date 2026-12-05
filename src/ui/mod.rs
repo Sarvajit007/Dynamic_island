@@ -1302,13 +1302,13 @@ impl UiApp for NotchApp {
                     let is_listen_or_transcribe = status.eq_ignore_ascii_case("listening")
                         || status.eq_ignore_ascii_case("Mendengarkan")
                         || status.eq_ignore_ascii_case("transcribing")
-                        || status.eq_ignore_ascii_case("Mentranskripsi");
+                        || status.eq_ignore_ascii_case("Transcribing");
                     let is_thinking =
                         status.eq_ignore_ascii_case("thinking") || status.eq_ignore_ascii_case("Menjawab");
                     let is_terminal = status.eq_ignore_ascii_case("done")
-                        || status.eq_ignore_ascii_case("Selesai")
+                        || status.eq_ignore_ascii_case("Done")
                         || status.eq_ignore_ascii_case("error")
-                        || status.eq_ignore_ascii_case("Gagal");
+                        || status.eq_ignore_ascii_case("Error");
                     // Do not resurrect a dismissed/stopped Voice popup with a late terminal message
                     // such as "Tidak ada suara terdeteksi.".
                     if is_terminal && !matches!(self.popup, PopupState::Voice { .. }) {
@@ -1322,7 +1322,7 @@ impl UiApp for NotchApp {
                     } else {
                         prev_transcript
                     };
-                    let done_ttl = if text.trim().eq_ignore_ascii_case("Sampai jumpa.") {
+                    let done_ttl = if text.trim().eq_ignore_ascii_case("Goodbye.") {
                         2_800
                     } else {
                         executor::voice_done_display_ms(
@@ -1911,9 +1911,9 @@ impl UiApp for NotchApp {
             } = &mut self.popup
             {
                 let is_term = status.eq_ignore_ascii_case("done")
-                    || status.eq_ignore_ascii_case("Selesai")
+                    || status.eq_ignore_ascii_case("Done")
                     || status.eq_ignore_ascii_case("error")
-                    || status.eq_ignore_ascii_case("Gagal");
+                    || status.eq_ignore_ascii_case("Error");
                 if is_term {
                     *expires_at_ms = (*expires_at_ms).max(input.now_ms + 3_000);
                 }

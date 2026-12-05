@@ -419,6 +419,17 @@ impl Settings {
         }
     }
 
+    pub fn language_code(&self) -> &'static str {
+        match self.ui_language.as_str() {
+            "id" => "id",
+            "es" => "es",
+            "fr" => "fr",
+            "de" => "de",
+            "hi" => "hi",
+            _ => "en",
+        }
+    }
+
     pub fn is_island(&self) -> bool {
         self.shell_mode == "island"
     }

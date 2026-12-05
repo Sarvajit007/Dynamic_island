@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="Cloud Logo" width="96" />
 </p>
 
-<h1 align="center">Cloud v0.3.3</h1>
+<h1 align="center">Cloud v0.3.4</h1>
 
 <p align="center">
   <strong>Dynamic Island, Dynamic Notch &amp; Desktop AI Companion for Windows (Pure Rust + Direct2D)</strong>
@@ -33,7 +33,7 @@
 ---
 
 <p align="center">
-  <a href="https://github.com/Sarvajit007/cloud_island/releases/latest"><strong>⬇ Download Cloud v0.3.3</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/Sarvajit007/cloud_island/releases/latest"><strong>⬇ Download Cloud v0.3.4</strong></a> &nbsp;•&nbsp;
   <a href="https://github.com/Sarvajit007/cloud_island/stargazers"><strong>⭐ Drop a Star on GitHub</strong></a>
 </p>
 
@@ -89,10 +89,10 @@
 - **Global Voice & AI Shortcuts**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Direct Dictation to Cursor**), `Ctrl+Alt+C` (**Mode Ask**), and `Esc` (cleanly halts voice & AI overlays).
 - **Built-in Whisper Model Downloader & Edge Neural TTS**: Download offline speech recognition runtime & models (**CPU ~190 MB** or **NVIDIA CUDA ~882 MB**) directly into `%APPDATA%\Cloud\`, paired with natural **Edge Neural TTS** voices and automatic offline Windows TTS fallback.
 
-### 5. Interactive 3D Companion, Pomodoro Focus & v0.3.3 Bug Fixes
+### 5. Interactive 3D Companion, Pomodoro Focus & v0.3.4 Bug Fixes
 - Interactive 3D companion with **Pomodoro Focus Timer**, audio-reactive voice particles, and **Auto Sleep** mode.
-- **v0.3.3 Fixes**: Full English UI localization across the notch, OLE drag-out (`DoDragDrop`) from the File Shelf directly into browser upload forms/Explorer, native local **Claude Code / Codex CLI / Antigravity (`agy`)** usage monitor (5-hour & weekly quotas), stricter lyrics artist matching, read-only `read_file` in Assistant Auto mode, adaptive Focus & Tasks width, and notification `ToastDeduper` preventing old/read toasts from reappearing.
-- **Official Installer & Auto-Updater**: Install cleanly via `Cloud-v0.3.3-Setup.exe` (registered in *Windows Settings → Apps*, Start Menu & Desktop shortcuts) with automatic GitHub Releases update checking.
+- **v0.3.4 Fixes**: Full English UI localization across the notch, OLE drag-out (`DoDragDrop`) from the File Shelf directly into browser upload forms/Explorer, native local **Claude Code / Codex CLI / Antigravity (`agy`)** usage monitor (5-hour & weekly quotas), stricter lyrics artist matching, read-only `read_file` in Assistant Auto mode, adaptive Focus & Tasks width, and notification `ToastDeduper` preventing old/read toasts from reappearing.
+- **Official Installer & Auto-Updater**: Install cleanly via `Cloud-v0.3.4-Setup.exe` (registered in *Windows Settings → Apps*, Start Menu & Desktop shortcuts) with automatic GitHub Releases update checking.
 
 ### 6. Multi-Provider AI (Auto-Fallback), Approval Card & Security
 - Supports **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible** endpoints, and **Local / Custom Routers** (e.g. Ollama) with automatic provider fallback on errors/rate limits and configurable **Auto / Manual** tool access control.
@@ -102,8 +102,8 @@
 
 ## Download & Quick Start
 
-1. **Recommended (Installer)**: Download **`Cloud-v0.3.3-Setup.exe`** from [GitHub Releases](https://github.com/Sarvajit007/cloud_island/releases/latest) and run it — installs to `%LOCALAPPDATA%\Programs\Cloud`, adds Start Menu & Desktop shortcuts, and registers cleanly under *Windows Settings → Apps*.
-2. **Portable Option**: Download **`Cloud-v0.3.3-win64-portable.zip`** or **`Cloud.exe`** directly.
+1. **Recommended (Installer)**: Download **`Cloud-v0.3.4-Setup.exe`** from [GitHub Releases](https://github.com/Sarvajit007/cloud_island/releases/latest) and run it — installs to `%LOCALAPPDATA%\Programs\Cloud`, adds Start Menu & Desktop shortcuts, and registers cleanly under *Windows Settings → Apps*.
+2. **Portable Option**: Download **`Cloud-v0.3.4-win64-portable.zip`** or **`Cloud.exe`** directly.
 3. *(Optional)* To enable offline local voice input (Whisper), press `Ctrl+Alt+V`, click **Download**, and choose **CPU (~190 MB)** or **CUDA (~882 MB)**.
 4. Open **Settings → General** to configure your Google Gemini API key, OpenAI-compatible endpoint, or local router URL and tool access mode (**Auto / Manual**).
 
@@ -128,7 +128,7 @@ Prerequisites: Stable Rust toolchain + Windows 10/11 SDK (`rc.exe`).
 # Run unit tests
 cargo test -- --skip resolves_whisper_cuda_and_model_locally
 
-# Build release binary (embeds icon.ico & v0.3.3 metadata)
+# Build release binary (embeds icon.ico & v0.3.4 metadata)
 cargo build --release --bin Cloud
 
 # Package release artifacts into dist\

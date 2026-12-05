@@ -1,6 +1,6 @@
 [package]
 name = "cloud"
-version = "0.3.3"
+version = "0.3.4"
 description = "Cloud — Dynamic Notch & Desktop AI Companion"
 authors = ["Cloud"]
 edition = "2021"

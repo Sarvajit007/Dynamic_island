@@ -41,6 +41,11 @@ impl VoiceInfo {
             || n.contains("indonesia")
     }
 
+    pub fn is_english(&self) -> bool {
+        let l = self.language.to_ascii_lowercase();
+        l == "en" || l.starts_with("en-")
+    }
+
     pub fn is_edge_neural(&self) -> bool {
         self.id.starts_with("edge:")
     }
@@ -63,24 +68,28 @@ pub fn pick_best_voice_index(
             return Some(idx);
         }
     }
-    // 1. Prefer Indonesian voice (`id-ID` / Gadis / Ardi / Andika)
+    // 1. Prefer English so Cloud's default announcements are English.
+    if let Some(idx) = voices.iter().position(|v| v.is_english()) {
+        return Some(idx);
+    }
+    // 2. Prefer Indonesian voice when English is unavailable.
     if let Some(idx) = voices.iter().position(|v| v.is_indonesian()) {
         return Some(idx);
     }
-    // 2. Closest phonetic relative (`ms-MY`)
+    // 3. Closest phonetic relative (`ms-MY`)
     if let Some(idx) = voices
         .iter()
         .position(|v| v.language.to_ascii_lowercase().starts_with("ms"))
     {
         return Some(idx);
     }
-    // 3. Follow active Windows system DefaultVoice
+    // 4. Follow active Windows system DefaultVoice
     if let Some(def_id) = default_voice_id {
         if let Some(idx) = voices.iter().position(|v| v.id == def_id) {
             return Some(idx);
         }
     }
-    // 4. First available voice
+    // 5. First available voice
     Some(0)
 }
 
@@ -89,21 +98,28 @@ pub fn pick_best_offline_voice_index(
     voices: &[VoiceInfo],
     default_voice_id: Option<&str>,
 ) -> Option<usize> {
-    // 1. Prefer local Indonesian voice (e.g. Microsoft Andika)
+    // 1. Prefer a local English voice.
+    if let Some(idx) = voices
+        .iter()
+        .position(|v| !v.is_edge_neural() && v.is_english())
+    {
+        return Some(idx);
+    }
+    // 2. Prefer local Indonesian voice when English is unavailable.
     if let Some(idx) = voices
         .iter()
         .position(|v| !v.is_edge_neural() && v.is_indonesian())
     {
         return Some(idx);
     }
-    // 2. Closest phonetic relative (`ms-MY`)
+    // 3. Closest phonetic relative (`ms-MY`)
     if let Some(idx) = voices
         .iter()
         .position(|v| !v.is_edge_neural() && v.language.to_ascii_lowercase().starts_with("ms"))
     {
         return Some(idx);
     }
-    // 3. Windows system DefaultVoice if local
+    // 4. Windows system DefaultVoice if local
     if let Some(def_id) = default_voice_id {
         if let Some(idx) = voices
             .iter()
@@ -112,7 +128,7 @@ pub fn pick_best_offline_voice_index(
             return Some(idx);
         }
     }
-    // 4. First installed local WinRT voice
+    // 5. First installed local WinRT voice
     voices.iter().position(|v| !v.is_edge_neural())
 }
 
@@ -409,7 +425,7 @@ impl WinRtTts {
                 return infos[idx].language.clone();
             }
         }
-        "id-ID".to_string()
+        "en-US".to_string()
     }
 
     fn synthesize_sapi_fallback(spoken: &str, prefer_id: bool) -> std::io::Result<Vec<u8>> {
@@ -459,7 +475,7 @@ impl WinRtTts {
             };
             read_speech_stream_bytes(stream)?
         } else {
-            Self::synthesize_sapi_fallback(spoken, true).map_err(|e| {
+            Self::synthesize_sapi_fallback(spoken, false).map_err(|e| {
                 windows::core::Error::new(windows::core::HRESULT(-2147467259i32), e.to_string())
             })?
         };
@@ -653,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_voice_selection_prefers_indonesian_then_system_default() {
+    fn auto_voice_selection_prefers_english_then_indonesian() {
         let voices_with_id = vec![
             VoiceInfo {
                 id: "en1".into(),
@@ -668,7 +684,7 @@ mod tests {
         ];
         assert_eq!(
             pick_best_voice_index(&voices_with_id, "auto", Some("en1")),
-            Some(1)
+            Some(0)
         );
         assert_eq!(
             pick_best_voice_index(&voices_with_id, "en1", Some("id1")),
@@ -691,12 +707,12 @@ mod tests {
             pick_best_voice_index(&voices_no_id, "auto", Some("en1")),
             Some(1)
         );
-        assert_eq!(pick_best_voice_index(&voices_no_id, "auto", None), Some(0));
+        assert_eq!(pick_best_voice_index(&voices_no_id, "auto", None), Some(1));
         assert_eq!(pick_best_voice_index(&[], "auto", None), None);
     }
 
     #[test]
-    fn offline_fallback_skips_edge_voices_and_prefers_local_indonesian() {
+    fn offline_fallback_skips_edge_voices_and_prefers_local_english() {
         let mut voices = builtin_edge_voices();
         voices.push(VoiceInfo {
             id: "en1".into(),
@@ -709,18 +725,18 @@ mod tests {
             language: "id-ID".into(),
         });
 
-        // Auto chooses Gadis Neural first
+        // Auto chooses the built-in English neural voice first
         assert_eq!(
             pick_best_voice_index(&voices, "auto", Some("en1")),
             Some(0)
         );
-        assert_eq!(voices[0].id, EDGE_VOICE_GADIS_ID);
-        assert_eq!(voices[1].id, EDGE_VOICE_ARDI_ID);
+        assert_eq!(voices[0].language, "en-US");
+        assert_eq!(voices[1].language, "en-US");
 
-        // Offline fallback skips both Edge voices and chooses Microsoft Andika
+        // Offline fallback skips Edge voices and chooses the local English voice
         assert_eq!(
             pick_best_offline_voice_index(&voices, Some("en1")),
-            Some(3)
+            Some(4)
         );
 
         // When only Edge voices exist, offline helper returns None cleanly

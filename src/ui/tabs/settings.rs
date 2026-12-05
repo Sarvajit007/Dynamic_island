@@ -845,7 +845,7 @@ pub fn draw_settings(
                 Vec::with_capacity(all_voices.len() + 1);
             voice_opts.push((
                 "auto".to_string(),
-                "Auto (Gadis Neural)".to_string(),
+                "Auto (English Neural)".to_string(),
                 "Auto (Neural)".to_string(),
                 "Auto-Fallback",
                 true,
@@ -1175,7 +1175,7 @@ pub fn draw_settings(
                 } else {
                     state.mic_testing = true;
                     state.mic_test_msg = "Listening for 4.5 seconds...".to_string();
-                    voice_mgr.run_mic_test(rt, ui.clone());
+                    voice_mgr.run_mic_test(rt, ui.clone(), settings.language_code().to_string());
                 }
             }
 

@@ -359,7 +359,7 @@ impl VoiceManager {
     }
 
     /// Runs a 4.5-second Settings microphone + Whisper self-test.
-    pub fn run_mic_test(&self, rt: &tokio::runtime::Handle, ui: UiSender) {
+    pub fn run_mic_test(&self, rt: &tokio::runtime::Handle, ui: UiSender, language: String) {
         self.abort_recording();
         let ui_c = ui.clone();
         let buffer = Arc::new(Mutex::new(Vec::<f32>::new()));
@@ -403,7 +403,7 @@ impl VoiceManager {
                 });
                 return;
             }
-            match whisper::transcribe_samples(norm, "id".to_string()).await {
+            match whisper::transcribe_samples(norm, language).await {
                 Ok((txt, _)) => ui_c.send(UiEvent::VoiceMicTestResult {
                     ok: true,
                     text: if txt.is_empty() {
