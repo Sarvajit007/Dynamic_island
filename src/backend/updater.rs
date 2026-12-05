@@ -5,9 +5,9 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const REPO_URL: &str = "https://github.com/kyyyyraa/SelaBar";
+pub const REPO_URL: &str = "https://github.com/Sarvajit007/SelaBar";
 pub const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/kyyyyraa/SelaBar/releases/latest";
+    "https://api.github.com/repos/Sarvajit007/SelaBar/releases/latest";
 
 const MAX_UPDATE_BYTES: u64 = 150 * 1024 * 1024;
 const MIN_EXE_BYTES: u64 = 200_000;
@@ -162,7 +162,7 @@ pub fn select_best_asset(assets: &[ReleaseAssetCandidate]) -> Option<(String, St
         let low = clean_name.to_ascii_lowercase();
         let priority = if low.ends_with("-setup.exe") || (low.contains("setup") && low.ends_with(".exe")) {
             3
-        } else if low == "selabar.exe" || low.ends_with(".exe") {
+        } else if low == "cloud.exe" || low.ends_with(".exe") {
             2
         } else if low.ends_with(".zip") {
             1
@@ -195,7 +195,7 @@ pub fn extract_tag_from_release_redirect(location: &str) -> Option<String> {
 
 async fn check_latest_release_via_redirect() -> Option<UpdateCheckOutcome> {
     let no_redir = reqwest::Client::builder()
-        .user_agent(format!("SelaBar/{}", CURRENT_VERSION))
+        .user_agent(format!("Cloud/{}", CURRENT_VERSION))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(12))
@@ -214,10 +214,10 @@ async fn check_latest_release_via_redirect() -> Option<UpdateCheckOutcome> {
     }
 
     let html_url = format!("{}/releases/tag/{}", REPO_URL, tag);
-    let candidate_name = format!("SelaBar-v{}-Setup.exe", latest_ver);
+    let candidate_name = format!("Cloud-v{}-Setup.exe", latest_ver);
     let candidate_url = format!("{}/releases/download/{}/{}", REPO_URL, tag, candidate_name);
     let (asset_name, asset_url, asset_size) = match reqwest::Client::builder()
-        .user_agent(format!("SelaBar/{}", CURRENT_VERSION))
+        .user_agent(format!("Cloud/{}", CURRENT_VERSION))
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(10))
         .build()
@@ -248,7 +248,7 @@ pub async fn check_latest_release() -> UpdateCheckOutcome {
     }
 
     let client = match reqwest::Client::builder()
-        .user_agent(format!("SelaBar/{}", CURRENT_VERSION))
+        .user_agent(format!("Cloud/{}", CURRENT_VERSION))
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(12))
         .build()
@@ -372,7 +372,7 @@ pub async fn download_and_launch_installer(info: &UpdateReleaseInfo) -> Result<S
     }
 
     let clean_name = fname.ok_or_else(|| "Nama file installer tidak valid.".to_string())?;
-    let update_dir: PathBuf = std::env::temp_dir().join("SelaBar-Update");
+    let update_dir: PathBuf = std::env::temp_dir().join("Cloud-Update");
     tokio::fs::create_dir_all(&update_dir)
         .await
         .map_err(|e| format!("Failed to create temporary update folder: {}", e))?;
@@ -382,7 +382,7 @@ pub async fn download_and_launch_installer(info: &UpdateReleaseInfo) -> Result<S
     let _ = tokio::fs::remove_file(&part_path).await;
 
     let client = reqwest::Client::builder()
-        .user_agent(format!("SelaBar/{}", CURRENT_VERSION))
+        .user_agent(format!("Cloud/{}", CURRENT_VERSION))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(180))
         .build()
@@ -477,12 +477,12 @@ mod tests {
 
     #[test]
     fn github_url_allowlist_blocks_spoofing_and_non_https() {
-        assert!(is_allowed_github_url("https://github.com/kyyyyraa/SelaBar/releases/latest"));
-        assert!(is_allowed_github_url("https://api.github.com/repos/kyyyyraa/SelaBar/releases/latest"));
-        assert!(is_allowed_github_url("https://objects.githubusercontent.com/github-production-release-asset/123/SelaBar-Setup.exe"));
+        assert!(is_allowed_github_url("https://github.com/Sarvajit007/SelaBar/releases/latest"));
+        assert!(is_allowed_github_url("https://api.github.com/repos/Sarvajit007/SelaBar/releases/latest"));
+        assert!(is_allowed_github_url("https://objects.githubusercontent.com/github-production-release-asset/123/Cloud-Setup.exe"));
         assert!(is_allowed_github_url("https://release-assets.githubusercontent.com/abc.exe"));
 
-        assert!(!is_allowed_github_url("http://github.com/kyyyyraa/SelaBar"));
+        assert!(!is_allowed_github_url("http://github.com/Sarvajit007/SelaBar"));
         assert!(!is_allowed_github_url("https://github.com@evil.com/payload.exe"));
         assert!(!is_allowed_github_url("https://evilgithub.com/payload.exe"));
         assert!(!is_allowed_github_url("https://.githubusercontent.com/x.exe"));
@@ -493,36 +493,36 @@ mod tests {
     #[test]
     fn asset_filename_sanitization_and_priority_selection() {
         assert_eq!(
-            sanitize_asset_filename("SelaBar-v0.2.0-Setup.exe"),
-            Some("SelaBar-v0.2.0-Setup.exe".to_string())
+            sanitize_asset_filename("Cloud-v0.2.0-Setup.exe"),
+            Some("Cloud-v0.2.0-Setup.exe".to_string())
         );
-        assert_eq!(sanitize_asset_filename("..\\SelaBar.exe"), None);
-        assert_eq!(sanitize_asset_filename("dir/SelaBar.exe"), None);
-        assert_eq!(sanitize_asset_filename("C:SelaBar.exe"), None);
+        assert_eq!(sanitize_asset_filename("..\\Cloud.exe"), None);
+        assert_eq!(sanitize_asset_filename("dir/Cloud.exe"), None);
+        assert_eq!(sanitize_asset_filename("C:Cloud.exe"), None);
         assert_eq!(sanitize_asset_filename("bad name.exe"), None);
 
         let assets = vec![
             ReleaseAssetCandidate {
-                name: "SelaBar-v0.2.0-win64-portable.zip".to_string(),
-                browser_download_url: "https://github.com/kyyyyraa/SelaBar/releases/download/v0.2.0/SelaBar-v0.2.0-win64-portable.zip".to_string(),
+                name: "Cloud-v0.2.0-win64-portable.zip".to_string(),
+                browser_download_url: "https://github.com/Sarvajit007/SelaBar/releases/download/v0.2.0/Cloud-v0.2.0-win64-portable.zip".to_string(),
                 size: 5_500_000,
             },
             ReleaseAssetCandidate {
-                name: "SelaBar-v0.2.0-Setup.exe".to_string(),
-                browser_download_url: "https://github.com/kyyyyraa/SelaBar/releases/download/v0.2.0/SelaBar-v0.2.0-Setup.exe".to_string(),
+                name: "Cloud-v0.2.0-Setup.exe".to_string(),
+                browser_download_url: "https://github.com/Sarvajit007/SelaBar/releases/download/v0.2.0/Cloud-v0.2.0-Setup.exe".to_string(),
                 size: 7_500_000,
             },
             ReleaseAssetCandidate {
-                name: "SelaBar.exe".to_string(),
-                browser_download_url: "https://github.com/kyyyyraa/SelaBar/releases/download/v0.2.0/SelaBar.exe".to_string(),
+                name: "Cloud.exe".to_string(),
+                browser_download_url: "https://github.com/Sarvajit007/SelaBar/releases/download/v0.2.0/Cloud.exe".to_string(),
                 size: 13_500_000,
             },
         ];
         let best = select_best_asset(&assets).unwrap();
-        assert_eq!(best.0, "SelaBar-v0.2.0-Setup.exe");
+        assert_eq!(best.0, "Cloud-v0.2.0-Setup.exe");
 
         let blocked = vec![ReleaseAssetCandidate {
-            name: "SelaBar-v0.2.0-Setup.exe".to_string(),
+            name: "Cloud-v0.2.0-Setup.exe".to_string(),
             browser_download_url: "https://evil.example.com/Setup.exe".to_string(),
             size: 1000,
         }];
@@ -532,19 +532,19 @@ mod tests {
     #[test]
     fn extract_tag_from_release_redirect_parses_semver_tags() {
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases/tag/v0.2.1"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/SelaBar/releases/tag/v0.2.1"),
             Some("v0.2.1".to_string())
         );
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases/tag/0.3.0?ref=latest"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/SelaBar/releases/tag/0.3.0?ref=latest"),
             Some("0.3.0".to_string())
         );
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/SelaBar/releases"),
             None
         );
         assert_eq!(
-            extract_tag_from_release_redirect("https://github.com/kyyyyraa/SelaBar/releases/tag/not-a-ver"),
+            extract_tag_from_release_redirect("https://github.com/Sarvajit007/SelaBar/releases/tag/not-a-ver"),
             None
         );
     }

@@ -1745,7 +1745,7 @@ fn find_desktop_window<'a>(
         .filter(|w| {
             let tl = w.title.to_lowercase();
             let sl = w.stem.as_str();
-            if sl == "selabar"
+            if sl == "cloud"
                 || sl == "desknotch"
                 || tl == "program manager"
                 || tl.contains("windows input experience")

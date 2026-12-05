@@ -13,12 +13,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "SelaBar"
-            VALUE "FileDescription", "SelaBar - Dynamic Notch & Desktop AI Companion"
+            VALUE "CompanyName", "Cloud"
+            VALUE "FileDescription", "Cloud - Dynamic Notch & Desktop AI Companion"
             VALUE "FileVersion", "0.3.0.0"
-            VALUE "InternalName", "SelaBar"
-            VALUE "OriginalFilename", "SelaBar.exe"
-            VALUE "ProductName", "SelaBar"
+            VALUE "InternalName", "Cloud"
+            VALUE "OriginalFilename", "Cloud.exe"
+            VALUE "ProductName", "Cloud"
             VALUE "ProductVersion", "0.3.0"
         END
     END

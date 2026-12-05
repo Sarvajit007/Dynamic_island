@@ -1,21 +1,21 @@
 <p align="center">
-  <img src="assets/logo.png" alt="SelaBar Logo" width="96" />
+  <img src="assets/logo.png" alt="Cloud Logo" width="96" />
 </p>
 
-<h1 align="center">SelaBar v0.3.1</h1>
+<h1 align="center">Cloud v0.3.1</h1>
 
 <p align="center">
   <strong>Dynamic Island, Dynamic Notch &amp; Desktop AI Companion untuk Windows (Pure Rust + Direct2D)</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest">
-    <img src="https://img.shields.io/github/v/release/kyyyyraa/SelaBar?style=flat-square&color=0284c7&label=Release" alt="Rilis Terbaru" />
+  <a href="https://github.com/Sarvajit007/SelaBar/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Sarvajit007/SelaBar?style=flat-square&color=0284c7&label=Release" alt="Rilis Terbaru" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9?style=flat-square" alt="Platform Windows 10/11" />
   <img src="https://img.shields.io/badge/Dibangun%20dengan-Rust%20%2B%20Direct2D-ea580c?style=flat-square" alt="Dibangun dengan Rust + Direct2D" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/kyyyyraa/SelaBar?style=flat-square&color=10b981" alt="Lisensi MIT" />
+    <img src="https://img.shields.io/github/license/Sarvajit007/SelaBar?style=flat-square&color=10b981" alt="Lisensi MIT" />
   </a>
   <a href="https://sociabuzz.com/kyyyyraa">
     <img src="https://img.shields.io/badge/Dukung%20Karya-SociaBuzz-f97316?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Dukung di SociaBuzz" />
@@ -27,27 +27,27 @@
 </p>
 
 <p align="center">
-  <img src="assets/preview/hero-desktop.png" alt="SelaBar v0.3.0 Dynamic Island & AI Companion di Desktop Windows" width="860" />
+  <img src="assets/preview/hero-desktop.png" alt="Cloud v0.3.0 Dynamic Island & AI Companion di Desktop Windows" width="860" />
 </p>
 
 ---
 
-## Video Peluncuran SelaBar v0.3.0
+## Video Peluncuran Cloud v0.3.0
 
 https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 <p align="center">
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest"><strong>⬇ Unduh SelaBar v0.3.1</strong></a> &nbsp;•&nbsp;
-  <a href="https://github.com/kyyyyraa/SelaBar/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
+  <a href="https://github.com/Sarvajit007/SelaBar/releases/latest"><strong>⬇ Unduh Cloud v0.3.1</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/Sarvajit007/SelaBar/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
 </p>
 
 <p align="center">
-  <em>Kalau SelaBar berguna buat workflow kamu, jangan lupa klik ⭐ <strong>Star</strong> di GitHub supaya makin banyak yang menemukan proyek ini!</em>
+  <em>Kalau Cloud berguna buat workflow kamu, jangan lupa klik ⭐ <strong>Star</strong> di GitHub supaya makin banyak yang menemukan proyek ini!</em>
 </p>
 
 ---
 
-**SelaBar** adalah aplikasi Dynamic Island & Dynamic Notch native Windows yang ringan (~14 MB), responsif, dan bebas WebView. Proyek ini merupakan *fork* dan pengembangan lanjutan dari [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) oleh **Bruh Labs** (`yashsrivasta7a`). Dibangun dengan Rust, Direct2D, dan Win32 API untuk menghadirkan asisten AI suara/teks/layar, kontrol musik dengan lirik *real-time*, notifikasi pintar, rak file cepat, kalender Indonesia, serta pengingat rapat 1-klik langsung di tepi layar.
+**Cloud** adalah aplikasi Dynamic Island & Dynamic Notch native Windows yang ringan (~14 MB), responsif, dan bebas WebView. Proyek ini merupakan *fork* dan pengembangan lanjutan dari [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) oleh **Bruh Labs** (`yashsrivasta7a`). Dibangun dengan Rust, Direct2D, dan Win32 API untuk menghadirkan asisten AI suara/teks/layar, kontrol musik dengan lirik *real-time*, notifikasi pintar, rak file cepat, kalender Indonesia, serta pengingat rapat 1-klik langsung di tepi layar.
 
 ## Cuplikan Fitur Unggulan (UI Baru v0.3.0)
 
@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 ### 2. New Mode Ask (`Ctrl+Alt+C`): Kalkulator Instan & Spotlight Launcher
 - **Desain Minimalis Baru**: Menampilkan maskot **Cloud** di sisi kiri tanpa garis pemisah dan tanpa ikon translate, dengan input multi-baris rapi serta Aurora bottom rim.
 - **Kalkulator Instan (`=`)**: Ketik ekspresi matematika diakhiri `=` (misal `21 x 70 =`) dan hasil (`1.470`) langsung tampil beserta tombol **↵ Salin** instan tanpa memanggil AI.
-- **Spotlight App Launcher**: Ketik nama aplikasi (misal `chrome`) dan SelaBar langsung menawarkan tombol **↵ Buka** secepat Spotlight macOS tanpa membebani AI.
+- **Spotlight App Launcher**: Ketik nama aplikasi (misal `chrome`) dan Cloud langsung menawarkan tombol **↵ Buka** secepat Spotlight macOS tanpa membebani AI.
 
 ### 3. Smart Meeting Join (Google Meet, Microsoft Teams & Zoom)
 - Popup alarm & jadwal rapat di Dynamic Island dilengkapi tombol **Join** 1-klik:
@@ -91,23 +91,23 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 ### 4. Silent Fullscreen Screen AI (`Ctrl+Alt+Z`), Live Voice AI & Whisper
 - **Silent Fullscreen Screen AI (`Ctrl+Alt+Z`)**: Tangkap layar penuh secara instan tanpa kedip dan langsung kirim ke Chat AI untuk dianalisis tanpa perlu menempel gambar manual.
 - **Shortcut Suara & AI**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Dikte langsung ke kursor**), `Ctrl+Alt+C` (**Mode Ask** cepat), serta `Esc` (dengan penghentian suara yang bersih saat berpindah ke Mode Ask).
-- **Downloader Model Whisper Bawaan & Edge Neural TTS**: Pilihan unduhan model **CPU (~190 MB)** atau **CUDA (~882 MB)** ke `%APPDATA%\SelaBar\`, serta suara neural alami (*Gadis / Ardi*) dengan fallback otomatis ke suara offline Windows (*Andika*).
+- **Downloader Model Whisper Bawaan & Edge Neural TTS**: Pilihan unduhan model **CPU (~190 MB)** atau **CUDA (~882 MB)** ke `%APPDATA%\Cloud\`, serta suara neural alami (*Gadis / Ardi*) dengan fallback otomatis ke suara offline Windows (*Andika*).
 
 ### 5. Companion Interaktif, Focus Timer & Perbaikan Bug v0.3.1
 - Maskot 3D interaktif dengan **Focus Timer (Pomodoro)**, partikel audio, dan mode **Auto Sleep**.
 - **Perbaikan Bug v0.3.1**: UI notch kini 100% Bahasa Inggris yang konsisten, dukungan *OLE drag-out* (`DoDragDrop`) dari File Shelf langsung ke form upload browser/Explorer, monitor usage AI lokal asli (**Claude Code, Codex CLI, & Antigravity `agy` 5 jam / mingguan**), pencocokan artis lirik lebih ketat, `read_file` read-only di mode Auto Asisten, lebar tab Focus & Tasks adaptif, serta deduplikasi notifikasi (`ToastDeduper`) agar notifikasi lama yang sudah dibaca tidak muncul ulang.
-- **Installer Resmi & Auto-Update**: Tersedia `SelaBar-v0.3.1-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
+- **Installer Resmi & Auto-Update**: Tersedia `Cloud-v0.3.1-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
 
 ### 6. Multi-Provider AI (Auto-Fallback), Approval Card & Keamanan
 - Mendukung **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible**, serta **Local / Custom Router** dengan auto-fallback bila salah satu endpoint limit/error, serta mode akses **Auto / Manual**.
-- API Key dienkripsi per-pengguna menggunakan **Windows DPAPI**, disertai perlindungan anti-SSRF pada `web_fetch`, validasi perintah read-only, dan named pipe khusus koneksi lokal untuk integrasi Approval Card **OpenCode / ZCode / SelaBar AI**.
+- API Key dienkripsi per-pengguna menggunakan **Windows DPAPI**, disertai perlindungan anti-SSRF pada `web_fetch`, validasi perintah read-only, dan named pipe khusus koneksi lokal untuk integrasi Approval Card **OpenCode / ZCode / Cloud AI**.
 
 ---
 
 ## Cara Download & Menjalankan (GitHub Releases)
 
-1. **Rekomendasi (Installer)**: Unduh **`SelaBar-v0.3.1-Setup.exe`** dari halaman [GitHub Releases](https://github.com/kyyyyraa/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\SelaBar`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
-2. **Opsi Portabel**: Unduh **`SelaBar-v0.3.1-win64-portable.zip`** atau **`SelaBar.exe`** langsung.
+1. **Rekomendasi (Installer)**: Unduh **`Cloud-v0.3.1-Setup.exe`** dari halaman [GitHub Releases](https://github.com/Sarvajit007/SelaBar/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\Cloud`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
+2. **Opsi Portabel**: Unduh **`Cloud-v0.3.1-win64-portable.zip`** atau **`Cloud.exe`** langsung.
 3. *(Opsional)* Untuk mengaktifkan input suara offline (Whisper), tekan `Ctrl+Alt+V` lalu pilih **Download** → pilih versi **CPU (~190 MB)** atau **CUDA (~882 MB)**.
 4. Buka **Settings → General** untuk mengisi Google Gemini (AI Studio API Key), endpoint OpenAI-Compatible, dan/atau Local Router milikmu, serta Mode Akses (**Auto / Manual**).
 
@@ -133,7 +133,7 @@ Prasyarat: Rust toolchain stabil + Windows 10/11 SDK (`rc.exe`).
 cargo test -- --skip resolves_whisper_cuda_and_model_locally
 
 # Build binary release (otomatis menyematkan icon.ico & metadata v0.3.1)
-cargo build --release --bin SelaBar
+cargo build --release --bin Cloud
 
 # Kemas aset rilis ke folder dist\
 powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -SkipBuild
@@ -141,6 +141,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -SkipBuil
 
 ## Kredit, Asal Proyek & Lisensi
 
-- **Proyek Asal**: SelaBar merupakan *fork* yang dimodifikasi dan dikembangkan dari [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) (*DeskNotch by Bruh Labs*, [`yashsrivasta7a`](https://github.com/yashsrivasta7a)).
+- **Proyek Asal**: Cloud merupakan *fork* yang dimodifikasi dan dikembangkan dari [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) (*DeskNotch by Bruh Labs*, [`yashsrivasta7a`](https://github.com/yashsrivasta7a)).
 - **Izin Resmi & Kontribusi**: Dikembangkan setelah mendapatkan izin resmi pada [**Issue #9 — Permission to fork and modify DeskNotch**](https://github.com/yashsrivasta7a/deskNotch/issues/9).
 - **Lisensi**: Dirilis di bawah [**MIT License**](LICENSE), dengan tetap mempertahankan pemberitahuan hak cipta asli (`Copyright (c) 2026 Devezio`).

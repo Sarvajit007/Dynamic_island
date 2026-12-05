@@ -182,7 +182,7 @@ fn contains_limit_phrase(text: &str) -> bool {
         || l.contains("limit exceeded")
 }
 
-/// Detects rate limits, quota exhaustion, or billing limits so SelaBar fails over automatically.
+/// Detects rate limits, quota exhaustion, or billing limits so Cloud fails over automatically.
 /// On HTTP 2xx responses, ignores ordinary model replies inside `choices` (e.g. an explanation
 /// mentioning `"rate limit"` from a failed `web_fetch`), only inspecting explicit `error` objects.
 pub fn is_rate_limit_or_quota(status: u16, body: &str) -> bool {
@@ -681,7 +681,7 @@ where
         {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[SelaBar][AI] {} koneksi gagal ({}), cek fallback", ep.label, e);
+                eprintln!("[Cloud][AI] {} koneksi gagal ({}), cek fallback", ep.label, e);
                 errors.push(format!("{} ({})", ep.label, e));
                 continue;
             }
@@ -690,7 +690,7 @@ where
         if is_rate_limit_or_quota(status, &resp_text) {
             mark_provider_rate_limited(ep.kind);
             eprintln!(
-                "[SelaBar][AI] {} terkena limit (HTTP {}), fallback ke provider berikutnya",
+                "[Cloud][AI] {} terkena limit (HTTP {}), fallback ke provider berikutnya",
                 ep.label, status
             );
             errors.push(format!("{} (HTTP {} limit)", ep.label, status));
@@ -759,13 +759,13 @@ pub async fn ask(
 
     let sys_prompt = match surface {
         RouterSurface::Conversation => {
-            "Kamu adalah asisten SelaBar di Windows dalam mode percakapan. Bantu pengguna menjawab, menganalisis gambar/tangkapan layar, dan menjelaskan dengan ramah, jelas, dan akurat dalam bahasa Indonesia."
+            "Kamu adalah asisten Cloud di Windows dalam mode percakapan. Bantu pengguna menjawab, menganalisis gambar/tangkapan layar, dan menjelaskan dengan ramah, jelas, dan akurat dalam bahasa Indonesia."
         }
         RouterSurface::General => {
-            "Kamu adalah asisten SelaBar di Windows. Jawab pertanyaan pengguna dengan jelas, akurat, ringkas, dan dalam bahasa Indonesia."
+            "Kamu adalah asisten Cloud di Windows. Jawab pertanyaan pengguna dengan jelas, akurat, ringkas, dan dalam bahasa Indonesia."
         }
         RouterSurface::Voice => {
-            "Kamu adalah asisten suara SelaBar di Windows. Jawabanmu dibacakan langsung lewat suara TTS, jadi jawab sangat singkat dan padat (1-2 kalimat) dalam bahasa Indonesia. Jangan pernah menolak dengan alasan tidak punya izin atau akses ke laptop, karena aplikasi SelaBar yang menangani integrasi sistem."
+            "Kamu adalah asisten suara Cloud di Windows. Jawabanmu dibacakan langsung lewat suara TTS, jadi jawab sangat singkat dan padat (1-2 kalimat) dalam bahasa Indonesia. Jangan pernah menolak dengan alasan tidak punya izin atau akses ke laptop, karena aplikasi Cloud yang menangani integrasi sistem."
         }
     };
 
@@ -825,7 +825,7 @@ fn build_action_prompt(tools: &[(&str, &str, &str)]) -> String {
         .collect();
 
     format!(
-        "Kamu adalah agen AI asisten Windows bernama SelaBar. Aplikasi SelaBar yang mengeksekusi rencana tool langsung di laptop pengguna (dengan kartu izin jika perlu).\n\
+        "Kamu adalah agen AI asisten Windows bernama Cloud. Aplikasi Cloud yang mengeksekusi rencana tool langsung di laptop pengguna (dengan kartu izin jika perlu).\n\
 Jangan pernah menolak, jangan minta user mengetik perintah sendiri, dan jangan minta konfirmasi teks.\n\
 Pahami maksud user dari kalimat alami (bukan kata kunci kaku). Contoh: \"coba cari file dengan kata cv ada apa saja\" = cari file bernama cv (query=\"cv\"), bukan menyalin seluruh kalimat. Untuk pertanyaan tentang sistem (dolar/kurs, install, kondisi laptop), pilih tool yang sesuai atau jawab langsung; jangan memperlakukan semua input sebagai perintah parser.\n\
 Balas HANYA SATU objek JSON valid berbentuk {{\"steps\":[{{\"tool\":\"<nama tool>\",\"args\":{{...}}}}],\"say\":\"<konfirmasi pendek>\"}} (maksimal 6 langkah).\n\
@@ -921,7 +921,7 @@ pub async fn summarize_tool_result(
     tool_outputs: &str,
 ) -> Result<String, String> {
     let prompt = format!(
-        "Permintaan pengguna:\n{}\n\nHasil nyata yang baru saja dijalankan SelaBar di laptop pengguna:\n{}\n\n{}",
+        "Permintaan pengguna:\n{}\n\nHasil nyata yang baru saja dijalankan Cloud di laptop pengguna:\n{}\n\n{}",
         user_text,
         tool_outputs,
         if surface == RouterSurface::Voice {
@@ -969,7 +969,7 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "shelf_add",
-            "Tambahkan satu path file lengkap yang sudah ada ke Shelf SelaBar.",
+            "Tambahkan satu path file lengkap yang sudah ada ke Shelf Cloud.",
             json!({ "path": { "type": "string", "description": "Path file lengkap di Windows." } }),
             &["path"],
         ),
@@ -1077,13 +1077,13 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "calendar_list",
-            "Lihat daftar jadwal/agenda di kalender SelaBar.",
+            "Lihat daftar jadwal/agenda di kalender Cloud.",
             json!({ "date": { "type": "string", "description": "Opsional: YYYY-MM-DD, today, tomorrow, atau all." } }),
             &[],
         ),
         fn_schema(
             "calendar_add",
-            "Tambah acara/rapat baru ke kalender SelaBar. Pisahkan judul bersih dari link rapat (taruh link di note).",
+            "Tambah acara/rapat baru ke kalender Cloud. Pisahkan judul bersih dari link rapat (taruh link di note).",
             json!({
                 "title": { "type": "string", "description": "Judul acara yang singkat & bersih tanpa URL atau waktu." },
                 "start": { "type": "string", "description": "Waktu mulai format lokal YYYY-MM-DDTHH:MM." },
@@ -1105,7 +1105,7 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "calendar_delete",
-            "Hapus jadwal dari kalender SelaBar (meminta izin user).",
+            "Hapus jadwal dari kalender Cloud (meminta izin user).",
             json!({
                 "id": { "type": "string" },
                 "title": { "type": "string" }
@@ -1114,13 +1114,13 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "todo_list",
-            "Lihat daftar to-do/tugas di SelaBar.",
+            "Lihat daftar to-do/tugas di Cloud.",
             json!({}),
             &[],
         ),
         fn_schema(
             "todo_add",
-            "Tambah satu tugas baru ke daftar to-do SelaBar.",
+            "Tambah satu tugas baru ke daftar to-do Cloud.",
             json!({ "text": { "type": "string" } }),
             &["text"],
         ),
@@ -1132,7 +1132,7 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "reminder_add",
-            "Pasang pengingat di SelaBar (pakai minutes untuk relatif, atau start ISO YYYY-MM-DDTHH:MM, atau at epoch ms).",
+            "Pasang pengingat di Cloud (pakai minutes untuk relatif, atau start ISO YYYY-MM-DDTHH:MM, atau at epoch ms).",
             json!({
                 "text": { "type": "string" },
                 "minutes": { "type": "integer" },
@@ -1143,7 +1143,7 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "notifs_list",
-            "Baca daftar notifikasi Windows terbaru yang masuk ke SelaBar.",
+            "Baca daftar notifikasi Windows terbaru yang masuk ke Cloud.",
             json!({
                 "unread_only": { "type": "boolean" },
                 "limit": { "type": "integer" }
@@ -1206,7 +1206,7 @@ pub fn build_openai_tools_schema() -> Value {
         ),
         fn_schema(
             "memory_list",
-            "Lihat semua fakta dalam memori jangka panjang SelaBar.",
+            "Lihat semua fakta dalam memori jangka panjang Cloud.",
             json!({}),
             &[],
         ),
@@ -1297,7 +1297,7 @@ pub fn build_agent_system_prompt(store: &StoreManager, surface: RouterSurface) -
     };
 
     let mut prompt = format!(
-        "Kamu adalah asisten agen desktop SelaBar yang berjalan langsung di Windows milik pengguna.\n\
+        "Kamu adalah asisten agen desktop Cloud yang berjalan langsung di Windows milik pengguna.\n\
 Waktu lokal sekarang: {}, {} ({}).\n\
 Folder user Windows: {}.\n\n\
 Aturan perilaku agen:\n\
@@ -1512,7 +1512,7 @@ pub async fn agent_step(
         {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[SelaBar][AI] {} koneksi gagal ({}), cek fallback", ep.label, e);
+                eprintln!("[Cloud][AI] {} koneksi gagal ({}), cek fallback", ep.label, e);
                 errors.push(format!("{} ({})", ep.label, e));
                 continue;
             }
@@ -1521,7 +1521,7 @@ pub async fn agent_step(
         if is_rate_limit_or_quota(status, &resp_text) {
             mark_provider_rate_limited(ep.kind);
             eprintln!(
-                "[SelaBar][AI] {} terkena limit (HTTP {}), fallback ke provider berikutnya",
+                "[Cloud][AI] {} terkena limit (HTTP {}), fallback ke provider berikutnya",
                 ep.label, status
             );
             errors.push(format!("{} (HTTP {} limit)", ep.label, status));
@@ -3066,7 +3066,7 @@ mod tests {
 
     #[test]
     fn legacy_convo_migrates_into_default_session() {
-        let dir = std::env::temp_dir().join(format!("selabar-sess-mig-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cloud-sess-mig-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = StoreManager::new_in_dir(&dir);
         store.set(
@@ -3090,7 +3090,7 @@ mod tests {
     #[test]
     fn multi_session_isolates_history_and_checkpoints() {
         use crate::state::InterruptedStep;
-        let dir = std::env::temp_dir().join(format!("selabar-sess-iso-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cloud-sess-iso-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = StoreManager::new_in_dir(&dir);
 
@@ -3138,7 +3138,7 @@ mod tests {
 
     #[test]
     fn expired_checkpoint_is_ignored() {
-        let dir = std::env::temp_dir().join(format!("selabar-sess-ttl-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cloud-sess-ttl-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = StoreManager::new_in_dir(&dir);
 

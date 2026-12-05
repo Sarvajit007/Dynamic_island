@@ -1,21 +1,21 @@
 <p align="center">
-  <img src="assets/logo.png" alt="SelaBar Logo" width="96" />
+  <img src="assets/logo.png" alt="Cloud Logo" width="96" />
 </p>
 
-<h1 align="center">SelaBar v0.3.1</h1>
+<h1 align="center">Cloud v0.3.1</h1>
 
 <p align="center">
   <strong>Dynamic Island, Dynamic Notch &amp; Desktop AI Companion for Windows (Pure Rust + Direct2D)</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest">
-    <img src="https://img.shields.io/github/v/release/kyyyyraa/SelaBar?style=flat-square&color=0284c7&label=Release" alt="Latest Release" />
+  <a href="https://github.com/Sarvajit007/SelaBar/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Sarvajit007/SelaBar?style=flat-square&color=0284c7&label=Release" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0ea5e9?style=flat-square" alt="Platform Windows 10/11" />
   <img src="https://img.shields.io/badge/Built%20with-Rust%20%2B%20Direct2D-ea580c?style=flat-square" alt="Built with Rust + Direct2D" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/kyyyyraa/SelaBar?style=flat-square&color=10b981" alt="MIT License" />
+    <img src="https://img.shields.io/github/license/Sarvajit007/SelaBar?style=flat-square&color=10b981" alt="MIT License" />
   </a>
   <a href="https://sociabuzz.com/kyyyyraa">
     <img src="https://img.shields.io/badge/Support-SociaBuzz-f97316?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Support on SociaBuzz" />
@@ -27,27 +27,27 @@
 </p>
 
 <p align="center">
-  <img src="assets/preview/hero-desktop.png" alt="SelaBar v0.3.0 Dynamic Island & AI Companion on Windows Desktop" width="860" />
+  <img src="assets/preview/hero-desktop.png" alt="Cloud v0.3.0 Dynamic Island & AI Companion on Windows Desktop" width="860" />
 </p>
 
 ---
 
-## Launch Film — SelaBar v0.3.0
+## Launch Film — Cloud v0.3.0
 
 https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 
 <p align="center">
-  <a href="https://github.com/kyyyyraa/SelaBar/releases/latest"><strong>⬇ Download SelaBar v0.3.1</strong></a> &nbsp;•&nbsp;
-  <a href="https://github.com/kyyyyraa/SelaBar/stargazers"><strong>⭐ Drop a Star on GitHub</strong></a>
+  <a href="https://github.com/Sarvajit007/SelaBar/releases/latest"><strong>⬇ Download Cloud v0.3.1</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/Sarvajit007/SelaBar/stargazers"><strong>⭐ Drop a Star on GitHub</strong></a>
 </p>
 
 <p align="center">
-  <em>If SelaBar makes your Windows workflow cleaner, please consider leaving a ⭐ <strong>Star</strong> — it helps more people discover this project!</em>
+  <em>If Cloud makes your Windows workflow cleaner, please consider leaving a ⭐ <strong>Star</strong> — it helps more people discover this project!</em>
 </p>
 
 ---
 
-**SelaBar** is a lightweight (~14 MB), native Windows Dynamic Island & Dynamic Notch overlay with zero WebView overhead. Forked and evolved from [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) by **Bruh Labs** (`yashsrivasta7a`), SelaBar is built purely with **Rust, Direct2D, and Win32 API** to deliver a local/cloud voice, text, and screen AI assistant, real-time synced music lyrics, smart interactive notifications, a drag-and-drop file shelf, calendar reminders, and 1-click meeting joins directly at the top edge of your screen.
+**Cloud** is a lightweight (~14 MB), native Windows Dynamic Island & Dynamic Notch overlay with zero WebView overhead. Forked and evolved from [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) by **Bruh Labs** (`yashsrivasta7a`), Cloud is built purely with **Rust, Direct2D, and Win32 API** to deliver a local/cloud voice, text, and screen AI assistant, real-time synced music lyrics, smart interactive notifications, a drag-and-drop file shelf, calendar reminders, and 1-click meeting joins directly at the top edge of your screen.
 
 ## Feature Showcase (v0.3.0 UI)
 
@@ -91,23 +91,23 @@ https://github.com/user-attachments/assets/525fea7c-55de-41cc-aa0b-54871dbd77cb
 ### 4. Silent Fullscreen Screen AI (`Ctrl+Alt+Z`), Live Voice AI & Whisper
 - **Silent Fullscreen Screen AI (`Ctrl+Alt+Z`)**: Captures the full screen with zero flash/flicker and sends it directly to Chat AI in the background without interrupting active windows.
 - **Global Voice & AI Shortcuts**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Direct Dictation to Cursor**), `Ctrl+Alt+C` (**Mode Ask**), and `Esc` (cleanly halts voice & AI overlays).
-- **Built-in Whisper Model Downloader & Edge Neural TTS**: Download offline speech recognition runtime & models (**CPU ~190 MB** or **NVIDIA CUDA ~882 MB**) directly into `%APPDATA%\SelaBar\`, paired with natural **Edge Neural TTS** voices and automatic offline Windows TTS fallback.
+- **Built-in Whisper Model Downloader & Edge Neural TTS**: Download offline speech recognition runtime & models (**CPU ~190 MB** or **NVIDIA CUDA ~882 MB**) directly into `%APPDATA%\Cloud\`, paired with natural **Edge Neural TTS** voices and automatic offline Windows TTS fallback.
 
 ### 5. Interactive 3D Companion, Pomodoro Focus & v0.3.1 Bug Fixes
 - Interactive 3D companion with **Pomodoro Focus Timer**, audio-reactive voice particles, and **Auto Sleep** mode.
 - **v0.3.1 Fixes**: Full English UI localization across the notch, OLE drag-out (`DoDragDrop`) from the File Shelf directly into browser upload forms/Explorer, native local **Claude Code / Codex CLI / Antigravity (`agy`)** usage monitor (5-hour & weekly quotas), stricter lyrics artist matching, read-only `read_file` in Assistant Auto mode, adaptive Focus & Tasks width, and notification `ToastDeduper` preventing old/read toasts from reappearing.
-- **Official Installer & Auto-Updater**: Install cleanly via `SelaBar-v0.3.1-Setup.exe` (registered in *Windows Settings → Apps*, Start Menu & Desktop shortcuts) with automatic GitHub Releases update checking.
+- **Official Installer & Auto-Updater**: Install cleanly via `Cloud-v0.3.1-Setup.exe` (registered in *Windows Settings → Apps*, Start Menu & Desktop shortcuts) with automatic GitHub Releases update checking.
 
 ### 6. Multi-Provider AI (Auto-Fallback), Approval Card & Security
 - Supports **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible** endpoints, and **Local / Custom Routers** (e.g. Ollama) with automatic provider fallback on errors/rate limits and configurable **Auto / Manual** tool access control.
-- API keys are encrypted per-user with **Windows DPAPI**, alongside anti-SSRF filtering on `web_fetch`, strict read-only shell validation, and local-only named pipes (`reject_remote_clients`) for external **OpenCode / ZCode / SelaBar AI Approval Cards**.
+- API keys are encrypted per-user with **Windows DPAPI**, alongside anti-SSRF filtering on `web_fetch`, strict read-only shell validation, and local-only named pipes (`reject_remote_clients`) for external **OpenCode / ZCode / Cloud AI Approval Cards**.
 
 ---
 
 ## Download & Quick Start
 
-1. **Recommended (Installer)**: Download **`SelaBar-v0.3.1-Setup.exe`** from [GitHub Releases](https://github.com/kyyyyraa/SelaBar/releases/latest) and run it — installs to `%LOCALAPPDATA%\Programs\SelaBar`, adds Start Menu & Desktop shortcuts, and registers cleanly under *Windows Settings → Apps*.
-2. **Portable Option**: Download **`SelaBar-v0.3.1-win64-portable.zip`** or **`SelaBar.exe`** directly.
+1. **Recommended (Installer)**: Download **`Cloud-v0.3.1-Setup.exe`** from [GitHub Releases](https://github.com/Sarvajit007/SelaBar/releases/latest) and run it — installs to `%LOCALAPPDATA%\Programs\Cloud`, adds Start Menu & Desktop shortcuts, and registers cleanly under *Windows Settings → Apps*.
+2. **Portable Option**: Download **`Cloud-v0.3.1-win64-portable.zip`** or **`Cloud.exe`** directly.
 3. *(Optional)* To enable offline local voice input (Whisper), press `Ctrl+Alt+V`, click **Download**, and choose **CPU (~190 MB)** or **CUDA (~882 MB)**.
 4. Open **Settings → General** to configure your Google Gemini API key, OpenAI-compatible endpoint, or local router URL and tool access mode (**Auto / Manual**).
 
@@ -133,7 +133,7 @@ Prerequisites: Stable Rust toolchain + Windows 10/11 SDK (`rc.exe`).
 cargo test -- --skip resolves_whisper_cuda_and_model_locally
 
 # Build release binary (embeds icon.ico & v0.3.1 metadata)
-cargo build --release --bin SelaBar
+cargo build --release --bin Cloud
 
 # Package release artifacts into dist\
 powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -SkipBuild
@@ -141,6 +141,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -SkipBuil
 
 ## Credits, Attribution & License
 
-- **Upstream Origin**: SelaBar is a modified and extended fork of [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) (*DeskNotch by Bruh Labs*, [`yashsrivasta7a`](https://github.com/yashsrivasta7a)).
+- **Upstream Origin**: Cloud is a modified and extended fork of [**DeskNotch**](https://github.com/yashsrivasta7a/deskNotch) (*DeskNotch by Bruh Labs*, [`yashsrivasta7a`](https://github.com/yashsrivasta7a)).
 - **Official Fork Permission**: Developed with explicit upstream permission granted in [**Issue #9 — Permission to fork and modify DeskNotch**](https://github.com/yashsrivasta7a/deskNotch/issues/9).
 - **License**: Released under the [**MIT License**](LICENSE), retaining the original copyright notice (`Copyright (c) 2026 Devezio`).

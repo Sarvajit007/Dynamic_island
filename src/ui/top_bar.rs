@@ -160,7 +160,7 @@ pub fn draw_top_bar(
         if set_act { Color::white(0.95) } else { Color::white(0.48) },
         Color::white(0.09),
         Some(if has_update {
-            "Settings (SelaBar update available!)"
+            "Settings (Cloud update available!)"
         } else {
             "Settings"
         }),
@@ -629,7 +629,7 @@ pub fn draw_island_bottom_bar(
             Color::white((if set_act { 0.96 } else { 0.52 }) * icon_alpha),
             Color::white(0.10 * icon_alpha),
             Some(if has_update {
-                "Settings (SelaBar update available!)"
+                "Settings (Cloud update available!)"
             } else {
                 "Settings"
             }),

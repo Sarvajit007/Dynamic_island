@@ -29,7 +29,7 @@ pub struct StoreManager {
 impl StoreManager {
     pub fn new() -> Self {
         let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-        let dir = PathBuf::from(&app_data).join("SelaBar");
+        let dir = PathBuf::from(&app_data).join("Cloud");
         let _ = fs::create_dir_all(&dir);
         let file_path = dir.join("store.json");
 
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn sealing_router_key_scrubs_plaintext_key_and_persists_atomically() {
-        let dir = std::env::temp_dir().join(format!("selabar-store-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cloud-store-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let file_path = dir.join("store.json");
@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn gemini_and_openai_keys_round_trip_sealed_and_scrub_plaintext() {
         let dir = std::env::temp_dir().join(format!(
-            "selabar-store-multi-test-{}",
+            "cloud-store-multi-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

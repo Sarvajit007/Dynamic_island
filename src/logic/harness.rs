@@ -176,7 +176,7 @@ async fn do_term(svc: &BackendServices, cmd: &str) -> String {
         let req = ApprovalRequest {
             id: id.clone(),
             tool: "shell".to_string(),
-            source: "SelaBar AI".to_string(),
+            source: "Cloud AI".to_string(),
             title: "Jalankan perintah?".to_string(),
             detail: format!("$ {}", c),
             cwd: String::new(),

@@ -475,7 +475,7 @@ pub fn read_clipboard_attachments() -> Option<Vec<PastedAttachment>> {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let name = format!("image-{}.png", ts_ms % 10000);
-    let out_path = std::env::temp_dir().join(format!("selabar-paste-{}.png", ts_ms));
+    let out_path = std::env::temp_dir().join(format!("cloud-paste-{}.png", ts_ms));
     let mut png_buf = Vec::new();
     let mut cur = std::io::Cursor::new(&mut png_buf);
     img.write_to(&mut cur, image::ImageFormat::Png).ok()?;

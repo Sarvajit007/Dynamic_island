@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 const MAX_PIPE_LINE_BYTES: u64 = 64 * 1024;
 static NEXT_PIPE_ID: AtomicU64 = AtomicU64::new(1);
 
-pub const PIPE_NAME: &str = r"\\.\pipe\selabar-ai";
+pub const PIPE_NAME: &str = r"\\.\pipe\cloud-ai";
 pub const LEGACY_PIPE_NAME: &str = r"\\.\pipe\desknotch-ai";
 
 #[derive(Clone)]

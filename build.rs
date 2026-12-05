@@ -27,12 +27,12 @@ fn find_rc_exe() -> PathBuf {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/selabar.rc");
+    println!("cargo:rerun-if-changed=assets/cloud.rc");
     println!("cargo:rerun-if-changed=assets/icon.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
-        let out_res = out_dir.join("selabar.res");
+        let out_res = out_dir.join("cloud.res");
         let rc = find_rc_exe();
 
         let status = Command::new(&rc)
@@ -40,7 +40,7 @@ fn main() {
                 "/nologo",
                 "/fo",
                 out_res.to_str().expect("Invalid OUT_DIR path"),
-                "assets/selabar.rc",
+                "assets/cloud.rc",
             ])
             .status()
             .unwrap_or_else(|e| panic!("Failed to launch {:?}: {}", rc, e));
@@ -49,7 +49,7 @@ fn main() {
             panic!("rc.exe failed with exit status: {}", status);
         }
 
-        println!("cargo:rustc-link-arg-bin=SelaBar={}", out_res.display());
-        println!("cargo:rustc-link-arg-bin=SelaBar-Setup={}", out_res.display());
+        println!("cargo:rustc-link-arg-bin=Cloud={}", out_res.display());
+        println!("cargo:rustc-link-arg-bin=Cloud-Setup={}", out_res.display());
     }
 }

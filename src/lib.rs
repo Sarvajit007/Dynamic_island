@@ -57,7 +57,7 @@ fn try_acquire_single_instance(mutex_name: &str) -> Option<SingleInstanceGuard> 
 }
 
 fn signal_existing_instance() {
-    let class_w: Vec<u16> = "SelaBarOverlayWnd\0".encode_utf16().collect();
+    let class_w: Vec<u16> = "CloudOverlayWnd\0".encode_utf16().collect();
     unsafe {
         if let Ok(hwnd) = FindWindowW(PCWSTR(class_w.as_ptr()), PCWSTR::null()) {
             if !hwnd.0.is_null() {
@@ -82,11 +82,11 @@ pub fn run() {
     }
 
     let Some(_single_instance_guard) =
-        try_acquire_single_instance("Local\\SelaBar_SingleInstance_Mutex_v1")
+        try_acquire_single_instance("Local\\Cloud_SingleInstance_Mutex_v1")
     else {
         signal_existing_instance();
         crate::backend::logfile::append(
-            "[startup] duplicate instance detected; signaling existing SelaBar and exiting",
+            "[startup] duplicate instance detected; signaling existing Cloud and exiting",
         );
         return;
     };
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn single_instance_mutex_blocks_second_acquire_while_held() {
-        let name = format!("Local\\SelaBar_TestMutex_{}", std::process::id());
+        let name = format!("Local\\Cloud_TestMutex_{}", std::process::id());
         let first = try_acquire_single_instance(&name);
         assert!(first.is_some());
         let second = try_acquire_single_instance(&name);

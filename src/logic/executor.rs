@@ -48,8 +48,8 @@ pub const TOOLS: &[(&str, &str, &str)] = &[
     ("youtube_play", "{\"query\":\"string\",\"channel\":\"string?\",\"newest\":\"boolean?\",\"browser\":\"string?\"}", "cari dan langsung putar video YouTube di tab YouTube atau browser target"),
     ("spotify", "{\"query\":\"string\"}", "putar lagu di Spotify"),
     ("whatsapp", "{\"contact\":\"string\",\"message\":\"string\"}", "siapkan pesan WhatsApp"),
-    ("calendar_list", "{\"date\":\"string?\"}", "lihat daftar agenda kalender SelaBar"),
-    ("calendar_add", "{\"title\":\"string\",\"start\":\"YYYY-MM-DDTHH:MM\",\"note\":\"string?\"}", "tambah jadwal atau agenda ke kalender SelaBar"),
+    ("calendar_list", "{\"date\":\"string?\"}", "lihat daftar agenda kalender Cloud"),
+    ("calendar_add", "{\"title\":\"string\",\"start\":\"YYYY-MM-DDTHH:MM\",\"note\":\"string?\"}", "tambah jadwal atau agenda ke kalender Cloud"),
     ("calendar_update", "{\"id\":\"string?\",\"title\":\"string?\",\"new_title\":\"string?\",\"start\":\"string?\",\"note\":\"string?\"}", "ubah jadwal atau tempel link pada agenda yang ada"),
     ("calendar_delete", "{\"id\":\"string?\",\"title\":\"string?\"}", "hapus jadwal dari kalender (minta izin)"),
     ("type_text", "{\"text\":\"string\"}", "ketik atau tempel teks ke aplikasi aktif"),
@@ -206,7 +206,7 @@ async fn request_user_approval(
     let req = ApprovalRequest {
         id: id.clone(),
         tool: tool.to_string(),
-        source: "SelaBar AI".to_string(),
+        source: "Cloud AI".to_string(),
         title: title.to_string(),
         detail: detail.to_string(),
         cwd: String::new(),
@@ -237,7 +237,7 @@ pub async fn request_ask_inline_approval(
     let req = ApprovalRequest {
         id: id.clone(),
         tool: tool.to_string(),
-        source: "SelaBar AI".to_string(),
+        source: "Cloud AI".to_string(),
         title: title.to_string(),
         detail: detail.to_string(),
         cwd: String::new(),
@@ -1224,7 +1224,7 @@ async fn execute_tool_ext(
                 }
             }
             if list.is_empty() {
-                return Ok("Tidak ada jadwal di kalender SelaBar untuk filter tersebut.".to_string());
+                return Ok("Tidak ada jadwal di kalender Cloud untuk filter tersebut.".to_string());
             }
             let lines: Vec<String> = list
                 .iter()
@@ -3056,7 +3056,7 @@ pub fn is_exit_phrase(text: &str) -> bool {
     ];
     const FILLERS: &[&str] = &[
         "oke", "ok", "ya", "yah", "yaa", "sip", "baik", "deh", "aja", "saja", "dulu", "dong",
-        "banyak", "banget", "sangat", "nih", "live", "voice", "lagi", "kok", "sih", "selabar",
+        "banyak", "banget", "sangat", "nih", "live", "voice", "lagi", "kok", "sih", "cloud",
         "assistant", "asisten", "bro", "min", "kak", "saya", "aku", "mau", "bilang", "s",
     ];
 

@@ -450,7 +450,7 @@ fn open_notif_item(
     ui: &UiSender,
     rt: &tokio::runtime::Handle,
 ) {
-    if n.launch == "selabar://update" {
+    if n.launch == "cloud://update" {
         ui.send(UiEvent::OpenUpdateSettings);
     } else {
         let hint = if n.raw_app.trim().is_empty() {

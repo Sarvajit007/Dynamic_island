@@ -219,6 +219,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloud"
+version = "0.3.1"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "cpal",
+ "crossbeam-channel",
+ "flate2",
+ "http",
+ "image",
+ "native-tls",
+ "regex",
+ "reqwest",
+ "resvg",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tiny-skia",
+ "tokio",
+ "tungstenite",
+ "usvg",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "windows-numerics",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1707,35 +1736,6 @@ checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
 dependencies = [
  "core-foundation-sys",
  "libc",
-]
-
-[[package]]
-name = "selabar"
-version = "0.3.1"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "cpal",
- "crossbeam-channel",
- "flate2",
- "http",
- "image",
- "native-tls",
- "regex",
- "reqwest",
- "resvg",
- "rusqlite",
- "serde",
- "serde_json",
- "symphonia",
- "tiny-skia",
- "tokio",
- "tungstenite",
- "usvg",
- "windows 0.61.3",
- "windows-core 0.61.2",
- "windows-numerics",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

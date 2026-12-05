@@ -1,20 +1,20 @@
 [package]
-name = "selabar"
+name = "cloud"
 version = "0.3.1"
-description = "SelaBar — Dynamic Notch & Desktop AI Companion"
-authors = ["SelaBar"]
+description = "Cloud — Dynamic Notch & Desktop AI Companion"
+authors = ["Cloud"]
 edition = "2021"
 
 [lib]
-name = "selabar_lib"
+name = "cloud_lib"
 crate-type = ["rlib"]
 
 [[bin]]
-name = "SelaBar"
+name = "Cloud"
 path = "src/main.rs"
 
 [[bin]]
-name = "SelaBar-Setup"
+name = "Cloud-Setup"
 path = "src/bin/setup.rs"
 
 [features]

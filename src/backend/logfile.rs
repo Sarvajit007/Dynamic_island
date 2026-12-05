@@ -7,9 +7,9 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 fn path() -> Option<PathBuf> {
     let dir = std::env::var("APPDATA").ok()?;
-    let d = PathBuf::from(dir).join("SelaBar");
+    let d = PathBuf::from(dir).join("Cloud");
     std::fs::create_dir_all(&d).ok()?;
-    Some(d.join("selabar.log"))
+    Some(d.join("cloud.log"))
 }
 
 pub fn append(line: &str) {

@@ -1475,7 +1475,7 @@ impl UiApp for NotchApp {
                 if !self.settings.dnd && !self.is_assistant_overlay_active() {
                     self.popup = PopupState::Notif {
                         payload: crate::events::NotifPayload {
-                            app: "SelaBar AI".to_string(),
+                            app: "Cloud AI".to_string(),
                             title,
                             body,
                             ..Default::default()
@@ -1505,17 +1505,17 @@ impl UiApp for NotchApp {
                         if self.last_notified_update_version != info.version {
                             self.last_notified_update_version = info.version.clone();
                             let is_id = self.settings.is_id();
-                            let title = format!("SelaBar v{}", info.version);
+                            let title = format!("Cloud v{}", info.version);
                             let already_listed = self.notifs.iter().any(|n| {
-                                n.launch == "selabar://update" && n.title == title
+                                n.launch == "cloud://update" && n.title == title
                             });
                             if !already_listed {
                                 let mut next = self.notifs.clone();
                                 next.insert(
                                     0,
                                     NotifEntry {
-                                        app: "SelaBar".to_string(),
-                                        raw_app: "SelaBar".to_string(),
+                                        app: "Cloud".to_string(),
+                                        raw_app: "Cloud".to_string(),
                                         title,
                                         body: crate::state::tr(
                                             is_id,
@@ -1523,7 +1523,7 @@ impl UiApp for NotchApp {
                                             "Update baru tersedia di GitHub — klik Open untuk memasang.",
                                         )
                                         .to_string(),
-                                        launch: "selabar://update".to_string(),
+                                        launch: "cloud://update".to_string(),
                                         profile: String::new(),
                                         site: String::new(),
                                         chat: String::new(),

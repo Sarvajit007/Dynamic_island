@@ -859,7 +859,7 @@ mod tests {
             return;
         }
         let samples_res = synthesize_edge_pcm(
-            "Yeay! Suara neural SelaBar sudah aktif dan terdengar halus!",
+            "Yeay! Suara neural Cloud sudah aktif dan terdengar halus!",
             "id-ID-GadisNeural",
             VoiceMood::Cheerful,
         );

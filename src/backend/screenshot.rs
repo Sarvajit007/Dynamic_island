@@ -266,7 +266,7 @@ fn prune_old_screen_ai_files(dir: &Path, keep: usize) {
 }
 
 /// Captures the active monitor silently via Win32 GDI `BitBlt(..., SRCCOPY)` (without `CAPTUREBLT`,
-/// zero screen flash/overlay) and saves a crisp PNG under `%APPDATA%\SelaBar\cache\` so `ScreenshotWatcher`
+/// zero screen flash/overlay) and saves a crisp PNG under `%APPDATA%\Cloud\cache\` so `ScreenshotWatcher`
 /// never fires a duplicate Capture card.
 pub fn capture_fullscreen_silent() -> Result<(String, u64), String> {
     use std::ffi::c_void;
@@ -363,7 +363,7 @@ pub fn capture_fullscreen_silent() -> Result<(String, u64), String> {
         .ok_or_else(|| "Buffer RGB layar tidak valid".to_string())?;
 
     let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-    let cache_dir = PathBuf::from(&app_data).join("SelaBar").join("cache");
+    let cache_dir = PathBuf::from(&app_data).join("Cloud").join("cache");
     std::fs::create_dir_all(&cache_dir)
         .map_err(|e| format!("Gagal membuat folder cache layar: {}", e))?;
     prune_old_screen_ai_files(&cache_dir, 4);

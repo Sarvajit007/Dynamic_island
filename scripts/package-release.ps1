@@ -10,18 +10,18 @@ $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
 if (-not $SkipBuild) {
-    Write-Host "==> Building SelaBar v$Version (release)..." -ForegroundColor Cyan
+    Write-Host "==> Building Cloud v$Version (release)..." -ForegroundColor Cyan
     if ($Offline) {
-        cargo build --release --bin SelaBar --offline
+        cargo build --release --bin Cloud --offline
     } else {
-        cargo build --release --bin SelaBar
+        cargo build --release --bin Cloud
     }
     if ($LASTEXITCODE -ne 0) {
-        throw "cargo build --release --bin SelaBar gagal (exit $LASTEXITCODE)"
+        throw "cargo build --release --bin Cloud gagal (exit $LASTEXITCODE)"
     }
 }
 
-$ExeSrc = Join-Path $Root "target\release\SelaBar.exe"
+$ExeSrc = Join-Path $Root "target\release\Cloud.exe"
 if (-not (Test-Path $ExeSrc)) {
     throw "Binary release tidak ditemukan: $ExeSrc"
 }
@@ -29,12 +29,12 @@ if (-not (Test-Path $ExeSrc)) {
 $Dist = Join-Path $Root "dist"
 New-Item -ItemType Directory -Path $Dist -Force | Out-Null
 
-$ExeDist = Join-Path $Dist "SelaBar.exe"
+$ExeDist = Join-Path $Dist "Cloud.exe"
 Copy-Item -Path $ExeSrc -Destination $ExeDist -Force
 
-# Compress SelaBar.exe into target\release\SelaBar.exe.gz for embedding in SelaBar-Setup.exe
-$GzPath = Join-Path $Root "target\release\SelaBar.exe.gz"
-Write-Host "==> Compressing payload for SelaBar-Setup.exe..." -ForegroundColor Cyan
+# Compress Cloud.exe into target\release\Cloud.exe.gz for embedding in Cloud-Setup.exe
+$GzPath = Join-Path $Root "target\release\Cloud.exe.gz"
+Write-Host "==> Compressing payload for Cloud-Setup.exe..." -ForegroundColor Cyan
 $inStream = [System.IO.File]::OpenRead($ExeSrc)
 try {
     $outStream = [System.IO.File]::Create($GzPath)
@@ -55,30 +55,30 @@ try {
     $inStream.Dispose()
 }
 
-Write-Host "==> Building SelaBar-Setup v$Version (release)..." -ForegroundColor Cyan
+Write-Host "==> Building Cloud-Setup v$Version (release)..." -ForegroundColor Cyan
 if ($Offline) {
-    cargo build --release --bin SelaBar-Setup --features setup-payload --offline
+    cargo build --release --bin Cloud-Setup --features setup-payload --offline
 } else {
-    cargo build --release --bin SelaBar-Setup --features setup-payload
+    cargo build --release --bin Cloud-Setup --features setup-payload
 }
 if ($LASTEXITCODE -ne 0) {
-    throw "cargo build --release --bin SelaBar-Setup --features setup-payload gagal (exit $LASTEXITCODE)"
+    throw "cargo build --release --bin Cloud-Setup --features setup-payload gagal (exit $LASTEXITCODE)"
 }
 
-$SetupSrc = Join-Path $Root "target\release\SelaBar-Setup.exe"
-$SetupDist = Join-Path $Dist "SelaBar-v$Version-Setup.exe"
+$SetupSrc = Join-Path $Root "target\release\Cloud-Setup.exe"
+$SetupDist = Join-Path $Dist "Cloud-v$Version-Setup.exe"
 Copy-Item -Path $SetupSrc -Destination $SetupDist -Force
 
 $InstallNotePath = Join-Path $Dist "README-INSTALL.txt"
 $InstallNote = @"
-SelaBar v$Version — Dynamic Notch & Desktop AI Companion (Windows x64)
+Cloud v$Version — Dynamic Notch & Desktop AI Companion (Windows x64)
 ========================================================================
 
 Cara Install:
-- Rekomendasi: Jalankan SelaBar-v$Version-Setup.exe (Installer Windows resmi).
-  Otomatis memasang ke %LOCALAPPDATA%\Programs\SelaBar, membuat shortcut Start Menu
-  & Desktop, serta mendaftarkan SelaBar di Windows Settings -> Apps untuk uninstall bersih.
-- Portable: Jalankan SelaBar.exe langsung (otomatis mendaftarkan shortcut & Apps Uninstall).
+- Rekomendasi: Jalankan Cloud-v$Version-Setup.exe (Installer Windows resmi).
+  Otomatis memasang ke %LOCALAPPDATA%\Programs\Cloud, membuat shortcut Start Menu
+  & Desktop, serta mendaftarkan Cloud di Windows Settings -> Apps untuk uninstall bersih.
+- Portable: Jalankan Cloud.exe langsung (otomatis mendaftarkan shortcut & Apps Uninstall).
 
 Suara Balasan AI (TTS):
 - Default memakai Pure Rust Edge Neural TTS (Gadis / Ardi) dengan tuning emosi & EQ,
@@ -88,12 +88,12 @@ Suara Balasan AI (TTS):
 Suara Input Mikrofon / Live Voice AI (Whisper STT):
 - Tekan Ctrl+Alt+V (Live Voice AI), Ctrl+Alt+D (Dikte ke Kursor), atau klik ikon Mic.
 - Pilih CPU (~190 MB) untuk laptop tanpa GPU NVIDIA atau CUDA (~882 MB) untuk GPU NVIDIA.
-- Paket runtime & model tersimpan di %APPDATA%\SelaBar\.
+- Paket runtime & model tersimpan di %APPDATA%\Cloud\.
 
 AI Providers (Auto-Fallback):
 - Buka Settings -> General untuk mengisi Google Gemini (AI Studio API Key),
   OpenAI-Compatible (Endpoint URL + API Key), dan/atau Local/Custom Router.
-- Jika satu provider terkena rate limit (429) atau error, SelaBar otomatis pindah ke provider lain.
+- Jika satu provider terkena rate limit (429) atau error, Cloud otomatis pindah ke provider lain.
 
 Hotkey Default:
 - Ctrl+Alt+V : Live Voice AI (Bicara terus-menerus)
@@ -104,7 +104,7 @@ Hotkey Default:
 "@
 Set-Content -Path $InstallNotePath -Value $InstallNote -Encoding UTF8
 
-$PortableZip = Join-Path $Dist "SelaBar-v$Version-win64-portable.zip"
+$PortableZip = Join-Path $Dist "Cloud-v$Version-win64-portable.zip"
 if (Test-Path $PortableZip) {
     Remove-Item $PortableZip -Force
 }
@@ -122,13 +122,13 @@ if ($IncludeWhisper) {
         New-Item -ItemType Directory -Path (Join-Path $StageDir "whisper-cuda") -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $StageDir "models") -Force | Out-Null
 
-        Copy-Item $ExeDist -Destination (Join-Path $StageDir "SelaBar.exe") -Force
-        Copy-Item $SetupDist -Destination (Join-Path $StageDir "SelaBar-v$Version-Setup.exe") -Force
+        Copy-Item $ExeDist -Destination (Join-Path $StageDir "Cloud.exe") -Force
+        Copy-Item $SetupDist -Destination (Join-Path $StageDir "Cloud-v$Version-Setup.exe") -Force
         Copy-Item $InstallNotePath -Destination (Join-Path $StageDir "README-INSTALL.txt") -Force
         Copy-Item (Join-Path $CudaDir "*") -Destination (Join-Path $StageDir "whisper-cuda") -Recurse -Force
         Copy-Item $ModelSrc -Destination (Join-Path $StageDir "models\$(Split-Path -Leaf $ModelSrc)") -Force
 
-        $FullZip = Join-Path $Dist "SelaBar-v$Version-win64-full-cuda.zip"
+        $FullZip = Join-Path $Dist "Cloud-v$Version-win64-full-cuda.zip"
         if (Test-Path $FullZip) { Remove-Item $FullZip -Force }
         Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $FullZip -CompressionLevel Optimal -Force
         Remove-Item $StageDir -Recurse -Force
@@ -139,7 +139,7 @@ if ($IncludeWhisper) {
 
 Remove-Item $InstallNotePath -Force -ErrorAction SilentlyContinue
 
-Write-Host "`n==> Artefak Rilis SelaBar v$Version siap di folder dist\:" -ForegroundColor Green
+Write-Host "`n==> Artefak Rilis Cloud v$Version siap di folder dist\:" -ForegroundColor Green
 Get-ChildItem $Dist -File | ForEach-Object {
     $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash
     $mb = [math]::Round($_.Length / 1MB, 2)

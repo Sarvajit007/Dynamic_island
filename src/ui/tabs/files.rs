@@ -488,7 +488,7 @@ pub fn draw_files(
         d2d.fill_rounded_rect(strip, 16.0, accent.with_alpha(0.14));
         d2d.stroke_rounded_rect(strip, 16.0, 1.5, accent.with_alpha(0.75));
         d2d.draw_text(
-            "Drop files here to save to SelaBar Shelf",
+            "Drop files here to save to Cloud Shelf",
             strip,
             &TextStyle::default()
                 .size(12.5)

@@ -585,7 +585,7 @@ pub fn draw_popup(
             let top_cy = notch_rect.y + top_bar_h * 0.5;
             let anchor_cy = notch_rect.y + 26.0;
 
-            // Left: SelaBar Companion Mascot (no divider line between mascot & input) — click to cycle
+            // Left: Cloud Companion Mascot (no divider line between mascot & input) — click to cycle
             let comp_r = Rect::new(notch_rect.x + 14.0, anchor_cy - 15.0, 30.0, 30.0);
             comp_state.mood = if *loading || *harness_running {
                 CompanionMood::Think
@@ -620,7 +620,7 @@ pub fn draw_popup(
             let placeholder_txt = if *loading && state.ask_input.text.is_empty() && !query.is_empty() {
                 query.as_str()
             } else {
-                "Ask SelaBar anything"
+                "Ask Cloud anything"
             };
             let ia = state.ask_input.draw_styled(
                 d2d,
@@ -825,7 +825,7 @@ pub fn draw_popup(
             }
 
             // Right single clean action icon (NO Translate button!):
-            // Idle/Ready -> Search icon; Loading -> SelaBar's signature 4-dot spinner loader (hover to stop)
+            // Idle/Ready -> Search icon; Loading -> Cloud's signature 4-dot spinner loader (hover to stop)
             let act_r = Rect::new(notch_rect.right() - 40.0, anchor_cy - 14.0, 28.0, 28.0);
             let sh = hits.register(
                 "ask_send_btn",
@@ -837,7 +837,7 @@ pub fn draw_popup(
                     } else if live_spotlight.is_some() {
                         "Open app (Enter)"
                     } else {
-                        "Ask SelaBar (Enter)"
+                        "Ask Cloud (Enter)"
                     })
                     .to_string(),
                 ),
@@ -1863,7 +1863,7 @@ pub fn draw_popup(
             );
             d2d.draw_text(
                 &format!(
-                    "SelaBar v{} {}",
+                    "Cloud v{} {}",
                     info.version,
                     crate::state::tr(is_id, "is ready!", "siap dipasang!")
                 ),
@@ -3218,8 +3218,8 @@ pub fn approval_provider_badge(req: &ApprovalRequest, is_internal: bool) -> (Str
     if is_internal
         || req.id.starts_with("dn-local-")
         || req.id.starts_with("sb-local-")
-        || src_low == "selabar ai"
-        || src_low == "selabar"
+        || src_low == "cloud ai"
+        || src_low == "cloud"
     {
         return ("SELABAR AI".to_string(), Color::rgb(249, 115, 22));
     }

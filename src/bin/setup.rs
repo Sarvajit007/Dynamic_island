@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use selabar_lib::backend::installer::{self, InstallOptions};
-use selabar_lib::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
-use selabar_lib::ui::icons::IconId;
+use cloud_lib::backend::installer::{self, InstallOptions};
+use cloud_lib::ui::d2d::{Color, D2dEngine, Rect, TextStyle};
+use cloud_lib::ui::icons::IconId;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::process::Command;
@@ -64,12 +64,12 @@ fn load_payload() -> Result<Vec<u8>, String> {
         use flate2::read::GzDecoder;
         use std::io::Read;
 
-        const GZ_BYTES: &[u8] = include_bytes!("../../target/release/SelaBar.exe.gz");
+        const GZ_BYTES: &[u8] = include_bytes!("../../target/release/Cloud.exe.gz");
         let mut decoder = GzDecoder::new(GZ_BYTES);
         let mut out = Vec::with_capacity(15 * 1024 * 1024);
         decoder
             .read_to_end(&mut out)
-            .map_err(|e| format!("Gagal mengekstrak payload SelaBar.exe: {}", e))?;
+            .map_err(|e| format!("Gagal mengekstrak payload Cloud.exe: {}", e))?;
         return Ok(out);
     }
 
@@ -77,7 +77,7 @@ fn load_payload() -> Result<Vec<u8>, String> {
     {
         let sibling = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("SelaBar.exe")));
+            .and_then(|p| p.parent().map(|d| d.join("Cloud.exe")));
         if let Some(p) = sibling {
             if p.is_file() {
                 return std::fs::read(&p)
@@ -85,7 +85,7 @@ fn load_payload() -> Result<Vec<u8>, String> {
             }
         }
         Err(
-            "Setup ini dibuat tanpa payload tersemat (build dengan --features setup-payload atau taruh SelaBar.exe di sebelah Setup)."
+            "Setup ini dibuat tanpa payload tersemat (build dengan --features setup-payload atau taruh Cloud.exe di sebelah Setup)."
                 .to_string(),
         )
     }
@@ -184,7 +184,7 @@ fn pick_folder(owner: HWND, initial: &str) -> Option<String> {
             let opts = dlg.GetOptions().ok()?;
             dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
                 .ok()?;
-            let title = to_wide("Pilih Folder Instalasi SelaBar");
+            let title = to_wide("Pilih Folder Instalasi Cloud");
             let _ = dlg.SetTitle(PCWSTR(title.as_ptr()));
             if !initial.trim().is_empty() {
                 let init_w = to_wide(initial.trim());
@@ -483,7 +483,7 @@ fn draw_setup_ui(
     // 1. Deep Obsidian canvas
     d2d.fill_rect(Rect::new(0.0, 0.0, cw, ch), Color::rgb(11, 12, 16));
 
-    // Subtle atmospheric top ambient glow matching SelaBar's signature Aurora palette
+    // Subtle atmospheric top ambient glow matching Cloud's signature Aurora palette
     let is_done = matches!(phase, SetupPhase::Done { .. });
     if is_done {
         d2d.fill_radial_glow(
@@ -516,13 +516,13 @@ fn draw_setup_ui(
     // 2. Branded Header
     let logo_r = Rect::new(24.0, 22.0, 50.0, 50.0);
     d2d.fill_rounded_rect(logo_r, 13.0, Color::rgb(18, 20, 27));
-    d2d.draw_image_bytes("selabar_setup_logo", LOGO_PNG, logo_r.inset(3.0, 3.0), 10.0, 1.0, true);
+    d2d.draw_image_bytes("cloud_setup_logo", LOGO_PNG, logo_r.inset(3.0, 3.0), 10.0, 1.0, true);
     d2d.stroke_rounded_rect(logo_r, 13.0, 1.0, Color::white(0.13));
 
     let heading = if is_done {
         "Instalasi Selesai"
     } else {
-        "Install SelaBar"
+        "Install Cloud"
     };
     let head_st = TextStyle::default()
         .size(20.5)
@@ -569,7 +569,7 @@ fn draw_setup_ui(
 
     // Clean subtitle (DirectWrite never interprets '&' as accelerator underline!)
     let subtitle = if is_done {
-        "SelaBar telah terpasang dan siap menemani desktop Anda"
+        "Cloud telah terpasang dan siap menemani desktop Anda"
     } else {
         "Dynamic Notch & Desktop AI Companion untuk Windows"
     };
@@ -653,7 +653,7 @@ fn draw_setup_ui(
                 (
                     HitId::OptLaunch,
                     opts.launch_after,
-                    "Jalankan SelaBar setelah selesai",
+                    "Jalankan Cloud setelah selesai",
                 ),
             ];
             for (idx, (id, checked, label)) in rows.iter().enumerate() {
@@ -757,7 +757,7 @@ fn draw_setup_ui(
             draw_button(
                 d2d,
                 R_BTN_INSTALL,
-                if disabled { "Memasang..." } else { "Install SelaBar" },
+                if disabled { "Memasang..." } else { "Install Cloud" },
                 None,
                 true,
                 disabled,
@@ -787,7 +787,7 @@ fn draw_setup_ui(
             );
 
             d2d.draw_text(
-                concat!("SelaBar v", env!("CARGO_PKG_VERSION"), " berhasil dipasang!"),
+                concat!("Cloud v", env!("CARGO_PKG_VERSION"), " berhasil dipasang!"),
                 Rect::new(24.0, 174.0, cw - 48.0, 26.0),
                 &TextStyle::default()
                     .size(17.0)
@@ -840,7 +840,7 @@ fn draw_setup_ui(
                     .nowrap(),
             );
             d2d.draw_text(
-                "Windows Settings › Apps › SelaBar",
+                "Windows Settings › Apps › Cloud",
                 Rect::new(card.x + 16.0, card.y + 107.0, card.w - 32.0, 18.0),
                 &TextStyle::default()
                     .size(12.2)
@@ -850,7 +850,7 @@ fn draw_setup_ui(
 
             if *launched {
                 d2d.draw_text(
-                    "✓ SelaBar sudah aktif di bagian atas layar Anda.",
+                    "✓ Cloud sudah aktif di bagian atas layar Anda.",
                     Rect::new(card.x + 16.0, card.y + 129.0, card.w - 32.0, 16.0),
                     &TextStyle::default()
                         .size(11.2)
@@ -963,7 +963,7 @@ fn draw_button(
             1.0,
         );
         let mut lst = st;
-        lst.align = selabar_lib::ui::d2d::TextAlign::Left;
+        lst.align = cloud_lib::ui::d2d::TextAlign::Left;
         d2d.draw_text(
             label,
             Rect::new(sx + ic_sz + gap, rect.y, tw + 4.0, rect.h),
@@ -986,7 +986,7 @@ fn start_install(hwnd: HWND, st: &mut SetupState) {
 
     let opts = st.opts.clone();
     st.phase = SetupPhase::Installing;
-    st.status_text = "Mengekstrak & memasang SelaBar.exe...".to_string();
+    st.status_text = "Mengekstrak & memasang Cloud.exe...".to_string();
     st.status_is_error = false;
     st.hover = HitId::None;
     st.pressed = HitId::None;
@@ -1002,10 +1002,10 @@ fn start_install(hwnd: HWND, st: &mut SetupState) {
             let needs_subdir = target_dir
                 .file_name()
                 .and_then(|s| s.to_str())
-                .is_none_or(|n| !n.eq_ignore_ascii_case("selabar"))
+                .is_none_or(|n| !n.eq_ignore_ascii_case("cloud"))
                 && raw_dir != installer::default_install_dir().to_string_lossy();
-            if needs_subdir && !target_dir.join("SelaBar.exe").exists() {
-                target_dir = target_dir.join("SelaBar");
+            if needs_subdir && !target_dir.join("Cloud.exe").exists() {
+                target_dir = target_dir.join("Cloud");
             }
             installer::install_payload(&bytes, &target_dir, &opts)
         });
@@ -1043,11 +1043,11 @@ fn handle_click(hwnd: HWND, st: &mut SetupState, hit: HitId) {
                 let final_dir = if chosen_path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case("selabar"))
+                    .is_some_and(|n| n.eq_ignore_ascii_case("cloud"))
                 {
                     chosen_path
                 } else {
-                    chosen_path.join("SelaBar")
+                    chosen_path.join("Cloud")
                 };
                 set_text(st.edit_dir, &final_dir.to_string_lossy());
                 st.status_is_error = false;
@@ -1105,7 +1105,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let sc = |dip: f32| -> i32 { (dip * (dpi / 96.0)).round() as i32 };
             let hinst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
 
-            // Set real SelaBar icon in titlebar & taskbar
+            // Set real Cloud icon in titlebar & taskbar
             let ico_big = load_app_icon(hinst, sc(32.0));
             let ico_small = load_app_icon(hinst, sc(16.0));
             if !ico_big.0.is_null() {
@@ -1417,7 +1417,7 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinst = HINSTANCE(GetModuleHandleW(None).unwrap_or_default().0);
-        let cls_name = to_wide("SelaBarSetupWndV2");
+        let cls_name = to_wide("CloudSetupWndV2");
         let bg = CreateSolidBrush(COLORREF(0x0010_0C0B));
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
@@ -1430,7 +1430,7 @@ fn main() {
         };
         RegisterClassW(&wc);
 
-        let title = to_wide(concat!("SelaBar v", env!("CARGO_PKG_VERSION"), " Setup"));
+        let title = to_wide(concat!("Cloud v", env!("CARGO_PKG_VERSION"), " Setup"));
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
         let screen_w = GetSystemMetrics(SM_CXSCREEN).max(800);
         let screen_h = GetSystemMetrics(SM_CYSCREEN).max(600);

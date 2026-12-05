@@ -1,30 +1,30 @@
-# SelaBar — System Architecture, Data Schemas & Engineering Invariants
+# Cloud — System Architecture, Data Schemas & Engineering Invariants
 
-> Permanent technical reference for `SelaBar` (`desknotch-rust`, Windows native Rust + Direct2D + Win32 dynamic notch & desktop AI companion). Keep this file updated whenever data schemas, registry keys, rendering lifecycles, or agent rules change. **Never commit API keys, tokens, or personal endpoints to this file.**
+> Permanent technical reference for `Cloud` (`desknotch-rust`, Windows native Rust + Direct2D + Win32 dynamic notch & desktop AI companion). Keep this file updated whenever data schemas, registry keys, rendering lifecycles, or agent rules change. **Never commit API keys, tokens, or personal endpoints to this file.**
 
 ---
 
 ## 1. High-Level Architecture & Binaries
 
-SelaBar is a single-repo Rust workspace producing two Windows GUI binaries and one helper diagnostic binary (`Cargo.toml`):
+Cloud is a single-repo Rust workspace producing two Windows GUI binaries and one helper diagnostic binary (`Cargo.toml`):
 
 | Binary / Crate | Path | Purpose |
 |---|---|---|
-| `selabar_lib` | `src/lib.rs` | Core runtime: single-instance mutex, backend thread wiring, `NotchApp`, Direct2D overlay host |
-| `SelaBar.exe` | `src/main.rs` | Main tray/notch executable (`windows_subsystem = "windows"`). Supports `--uninstall` and `--uninstall-silent` CLI flags |
-| `SelaBar-Setup.exe` | `src/bin/setup.rs` | Self-extracting dark-obsidian Direct2D installer (`--features setup-payload` embeds compressed `SelaBar.exe`, embedded `logo.png` & app icon, Windows dark titlebar, inline completion screen, `--silent`/`--dir` CLI support), registers Uninstall/App Paths/Start Menu/Desktop/Autostart |
+| `cloud_lib` | `src/lib.rs` | Core runtime: single-instance mutex, backend thread wiring, `NotchApp`, Direct2D overlay host |
+| `Cloud.exe` | `src/main.rs` | Main tray/notch executable (`windows_subsystem = "windows"`). Supports `--uninstall` and `--uninstall-silent` CLI flags |
+| `Cloud-Setup.exe` | `src/bin/setup.rs` | Self-extracting dark-obsidian Direct2D installer (`--features setup-payload` embeds compressed `Cloud.exe`, embedded `logo.png` & app icon, Windows dark titlebar, inline completion screen, `--silent`/`--dir` CLI support), registers Uninstall/App Paths/Start Menu/Desktop/Autostart |
 | `toast_probe` | `src/bin/toast_probe.rs` | Dev diagnostic utility for inspecting Windows notification database (`wpndatabase.db`) |
 
 ### Module Directory Map
 
 ```text
 src/
-├── main.rs                  # Entrypoint, --uninstall CLI handling, launches selabar_lib::run()
+├── main.rs                  # Entrypoint, --uninstall CLI handling, launches cloud_lib::run()
 ├── lib.rs                   # Single-instance mutex, startup autostart sync, Tokio runtime, background pollers
 ├── events.rs                # UiEvent enum (incl. OutsideClick), UiSender (crossbeam + WM_APP_WAKE), shared DTOs, WM_APP_* IDs
 ├── state.rs                 # Settings schema, defaults/migrations, clock format helpers (format_hhmm_str), store record structs
 ├── backend/
-│   ├── store.rs             # Atomic JSON persistence (%APPDATA%\SelaBar\store.json) + DPAPI key helpers
+│   ├── store.rs             # Atomic JSON persistence (%APPDATA%\Cloud\store.json) + DPAPI key helpers
 │   ├── crypto.rs            # Windows DPAPI CryptProtectData / CryptUnprotectData sealing for API keys
 │   ├── installer.rs         # Per-user install/uninstall, HKCU Uninstall & App Paths registry, .lnk shortcuts
 │   ├── updater.rs           # GitHub Releases auto-check (API + rate-limit-free redirect fallback) & installer download
@@ -44,10 +44,10 @@ src/
 │   ├── web.rs               # Parallel web search (DuckDuckGo HTML/Lite/Instant race + URL reader)
 │   ├── rates.rs             # AI usage limit probes (Claude / Codex local logs)
 │   ├── approval_gate.rs     # Internal async approval gate + agent completion chime
-│   ├── pipe_server.rs       # Named Pipe IPC (`\\.\pipe\SelaBarApproval` / legacy) for external tool approvals
+│   ├── pipe_server.rs       # Named Pipe IPC (`\\.\pipe\CloudApproval` / legacy) for external tool approvals
 │   ├── system.rs            # ShellExecute, autostart, battery/CPU/RAM, VoIP scan, app index, smart app-first meeting join (Teams/Zoom/Meet)
 │   ├── win.rs               # Low-level Win32 helpers (battery, paste target, working set trim)
-│   └── logfile.rs           # Rotating `%APPDATA%\SelaBar\selabar.log` appender (256 KB cap)
+│   └── logfile.rs           # Rotating `%APPDATA%\Cloud\cloud.log` appender (256 KB cap)
 ├── logic/
 │   ├── router.rs            # Multi-provider AI client (pooled HTTP, loopback no-proxy, 90s timeout, rate-limit cooldown, tool loop)
 │   ├── harness.rs           # Agent tool execution, Auto vs Manual safety classifier, PowerShell/browser/app/web dispatch
@@ -96,17 +96,17 @@ src/
 
 | Location | Purpose |
 |---|---|
-| `%LOCALAPPDATA%\Programs\SelaBar\SelaBar.exe` | Default per-user install location created by `SelaBar-Setup.exe` |
-| `%APPDATA%\SelaBar\store.json` | Primary JSON state store (written atomically via `store.json.tmp` -> rename) |
-| `%APPDATA%\SelaBar\selabar.log` | Diagnostic log (startup, updater, AI endpoint errors, Whisper, calls; capped at 256 KB) |
-| `%APPDATA%\SelaBar\notch-tuck.log` | Tuck/expand transition log (capped at 256 KB) |
-| `%APPDATA%\SelaBar\whisper\bin\` | Downloaded `whisper-cli.exe` + DLLs (CUDA or CPU backend) |
-| `%APPDATA%\SelaBar\whisper\models\` | Downloaded GGML model (`ggml-small.bin` / `ggml-*.bin`, must be `>= 20 MB`) |
-| `%TEMP%\SelaBar-Update\` | Temporary folder for auto-updater installer downloads (`.part` -> verified MZ `.exe`) |
-| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\SelaBar.lnk` | Start Menu shortcut |
-| `%USERPROFILE%\Desktop\SelaBar.lnk` | Optional Desktop shortcut |
+| `%LOCALAPPDATA%\Programs\Cloud\Cloud.exe` | Default per-user install location created by `Cloud-Setup.exe` |
+| `%APPDATA%\Cloud\store.json` | Primary JSON state store (written atomically via `store.json.tmp` -> rename) |
+| `%APPDATA%\Cloud\cloud.log` | Diagnostic log (startup, updater, AI endpoint errors, Whisper, calls; capped at 256 KB) |
+| `%APPDATA%\Cloud\notch-tuck.log` | Tuck/expand transition log (capped at 256 KB) |
+| `%APPDATA%\Cloud\whisper\bin\` | Downloaded `whisper-cli.exe` + DLLs (CUDA or CPU backend) |
+| `%APPDATA%\Cloud\whisper\models\` | Downloaded GGML model (`ggml-small.bin` / `ggml-*.bin`, must be `>= 20 MB`) |
+| `%TEMP%\Cloud-Update\` | Temporary folder for auto-updater installer downloads (`.part` -> verified MZ `.exe`) |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Cloud.lnk` | Start Menu shortcut |
+| `%USERPROFILE%\Desktop\Cloud.lnk` | Optional Desktop shortcut |
 
-Legacy migration paths automatically imported on first launch if `%APPDATA%\SelaBar\store.json` does not exist:
+Legacy migration paths automatically imported on first launch if `%APPDATA%\Cloud\store.json` does not exist:
 - `%APPDATA%\DeskNotchNative\store.json`
 - `%APPDATA%\DeskNotch\desknotch-store.json`
 - `%APPDATA%\DeskNotch\store.json`
@@ -115,14 +115,14 @@ Legacy migration paths automatically imported on first launch if `%APPDATA%\Sela
 
 | Registry Path | Value / Behavior |
 |---|---|
-| `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SelaBar` | `DisplayName`, `DisplayVersion`, `Publisher`, `InstallLocation`, `DisplayIcon`, `UninstallString` (`"...\SelaBar.exe" --uninstall`), `QuietUninstallString`, `URLInfoAbout` (`https://github.com/kyyyyraa/SelaBar`), `EstimatedSize`, `NoModify=1`, `NoRepair=1` |
-| `HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\SelaBar.exe` | Default = full exe path, `Path` = install directory |
-| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | `SelaBar` = `"<current_exe_path>"` (synced at startup in `lib.rs` to match `settings.startOnBoot`; removes legacy `DeskNotch` entry) |
-| `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` | Cleared/reset for `SelaBar` whenever `set_start_on_boot(true)` runs so Windows Task Manager never silently blocks autostart |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cloud` | `DisplayName`, `DisplayVersion`, `Publisher`, `InstallLocation`, `DisplayIcon`, `UninstallString` (`"...\Cloud.exe" --uninstall`), `QuietUninstallString`, `URLInfoAbout` (`https://github.com/Sarvajit007/SelaBar`), `EstimatedSize`, `NoModify=1`, `NoRepair=1` |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\Cloud.exe` | Default = full exe path, `Path` = install directory |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | `Cloud` = `"<current_exe_path>"` (synced at startup in `lib.rs` to match `settings.startOnBoot`; removes legacy `DeskNotch` entry) |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` | Cleared/reset for `Cloud` whenever `set_start_on_boot(true)` runs so Windows Task Manager never silently blocks autostart |
 
 ### Single-Instance & IPC
-- **Single-instance Mutex**: `Local\SelaBar_SingleInstance_Mutex` (`lib.rs`)
-- **Overlay Window Class**: `SelaBarOverlayWnd` (title `"SelaBar"`)
+- **Single-instance Mutex**: `Local\Cloud_SingleInstance_Mutex` (`lib.rs`)
+- **Overlay Window Class**: `CloudOverlayWnd` (title `"Cloud"`)
 - **Custom Window Messages (`events.rs`)**:
   - `WM_APP_WAKE` (`WM_APP + 1`) — wake UI thread on background `UiEvent`
   - `WM_APP_SYNC_ZORDER` (`WM_APP + 2`) — marshal MyDockFinder Z-order & Y-top lock onto UI thread
@@ -130,7 +130,7 @@ Legacy migration paths automatically imported on first launch if `%APPDATA%\Sela
 
 ---
 
-## 3. Data Schema (`%APPDATA%\SelaBar\store.json`)
+## 3. Data Schema (`%APPDATA%\Cloud\store.json`)
 
 Top-level JSON keys stored in `store.json`:
 
@@ -167,7 +167,7 @@ Top-level JSON keys stored in `store.json`:
 | `showStatus` | `bool` | `false` | Show Mic/Cam/Battery/CPU/RAM card on Glance |
 | `ambientVideo` | `bool` | `true` | Enable Music/Glance ambient album-color glow |
 | `albumTint` | `bool` | `true` | Tint notch accent from active album art |
-| `startOnBoot` | `bool` | `true` | Synced with `HKCU\...\Run\SelaBar` on startup & toggle |
+| `startOnBoot` | `bool` | `true` | Synced with `HKCU\...\Run\Cloud` on startup & toggle |
 | `notchStyle` | `String` | `"black"` | `"black"` \| `"glass"` (legacy `"translucent"` -> `"glass"`, forces `hideInScreenshots=true`) |
 | `shellMode` | `String` | `"notch"` | `"notch"` (top-flush concave ears) \| `"island"` (borderless pure-black `#000000` floating 4-corner Dynamic Island at `y=10px`, all popups as Island, expand-downward hover tab dock, 2-finger trackpad horizontal tab slide, and `120×4px` flush browser tuck) |
 | `dockSide` | `String` | `"bottom"` | Layout metadata |
@@ -241,7 +241,7 @@ Unknown keys in `settings` are preserved via `#[serde(flatten)] pub extra: HashM
    - **No hard duration cap** (`hard_cap_duration = Duration::ZERO`, popup `expires_at_ms = 0` during active Voice): user can speak indefinitely.
    - Auto-stop silence thresholds: **1,500 ms** for Live Voice (`PttMode::Command`) and **3,000 ms** for Dictate (`PttMode::Dictate`).
 2. **Whisper Local STT (`whisper.rs`, `downloader.rs`)**:
-   - Searches `%APPDATA%\SelaBar\whisper\bin` (including nested `Release/`), executable folder, and `PATH` for `whisper-cli.exe` / `main.exe`.
+   - Searches `%APPDATA%\Cloud\whisper\bin` (including nested `Release/`), executable folder, and `PATH` for `whisper-cli.exe` / `main.exe`.
    - Model resolution validates `>= 20 MB` (`has_complete_model()`) so partial/corrupt downloads never masquerade as ready; recognizes `ggml-small.bin` and fallback `ggml-*.bin`.
    - Downloader performs 3x HTTP retries, `Content-Length` verification, Defender-safe atomic rename retry, `tar.exe` -> PowerShell `Expand-Archive` fallback, and `verify_cli_runnable` with automatic CUDA -> CPU fallback if CUDA DLLs/GPU are missing.
 3. **TTS Priority & Offline Fallback (`tts.rs`, `edge_tts.rs`, `dsp.rs`)**:
@@ -261,7 +261,7 @@ Unknown keys in `settings` are preserved via `#[serde(flatten)] pub extra: HashM
 - **Pooled HTTP Clients**:
   - Loopback URLs (`127.0.0.1`, `localhost`, `[::1]`) use a dedicated `reqwest::Client` with **`.no_proxy()`**, `connect_timeout = 8s`, `timeout = 90s` so Windows system proxies/VPNs never hijack local routers and long agent turns never fail prematurely at 25s.
   - Remote HTTPS URLs use `connect_timeout = 12s`, `timeout = 90s`.
-  - Non-timeout transport hiccups retry once after `700ms`; full error source chains log to `selabar.log`.
+  - Non-timeout transport hiccups retry once after `700ms`; full error source chains log to `cloud.log`.
 
 ### Tool Harness & `Auto` vs `Manual` Safety Matrix (`harness.rs`, `ui_auto.rs`)
 - **Agent step budget**: supports long multi-step workflows (forms, quizzes, batch actions).
@@ -284,14 +284,14 @@ Unknown keys in `settings` are preserved via `#[serde(flatten)] pub extra: HashM
 cd "d:\project liburan\pet widget\desknotch-rust"
 cargo test --all-targets --offline
 
-# Build release SelaBar.exe + self-extracting SelaBar-Setup.exe + portable zip + SHA256SUMS.txt
+# Build release Cloud.exe + self-extracting Cloud-Setup.exe + portable zip + SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File ".\scripts\package-release.ps1" -Version "0.3.0" -Offline
 ```
 
 Release artifacts are written to `dist/`:
-- `dist\SelaBar.exe` (also synced to root `SelaBar.exe` for local verification)
-- `dist\SelaBar-v<ver>-Setup.exe`
-- `dist\SelaBar-v<ver>-win64-portable.zip`
+- `dist\Cloud.exe` (also synced to root `Cloud.exe` for local verification)
+- `dist\Cloud-v<ver>-Setup.exe`
+- `dist\Cloud-v<ver>-win64-portable.zip`
 - `dist\SHA256SUMS.txt`
 
 ---
@@ -301,9 +301,9 @@ Release artifacts are written to `dist/`:
 1. **No hardcoded personal endpoints or keys**: `Settings::default().dn_router_base_url` must remain `""`; never embed keys or local ports in code/docs.
 2. **Closed-strip geometry, lyrics centering & dynamic width**: Compact Island idle baseline is `172×30px` (`184px` for `12h`/low-battery, `196px` for media/focus), Notch baseline is `240×30px`; closed strip widens dynamically (`clamp(mid_px + 190, min_w, 1000)` with `min_w = 196` Island / `240` Notch) and keeps lyrics centered between equalizer and clock/privacy dots.
 3. **Single-toggle SMTC Play/Pause**: Never chain `TryTogglePlayPauseAsync` or `VK_MEDIA_PLAY_PAUSE` after an explicit `TryPauseAsync`/`TryPlayAsync` succeeds, and keep 380ms debounce.
-4. **Start with Windows reliability**: Always sync `HKCU\...\Run\SelaBar` on launch AND clear `StartupApproved\Run` + legacy `DeskNotch`.
+4. **Start with Windows reliability**: Always sync `HKCU\...\Run\Cloud` on launch AND clear `StartupApproved\Run` + legacy `DeskNotch`.
 5. **MyDockFinder Z-order & Y-lock**: Never let `WM_WINDOWPOSCHANGING` accept `y > monitor.top`, and keep `shell_flyout_above` restricted to genuine `>= 200x200` `MultitaskingViewFrame`/`ScreenClippingHost`.
 6. **CPU budget & 60 FPS open UI**: Always keep open-notch / popup / spring states at full **60 FPS (`16 ms`)**. Apply CPU optimizations strictly when closed and in background pollers: dirty-band `BindDC` + `UpdateLayeredWindowIndirect`, `55ms` closed-strip equalizer, `on_idle_tick` D2D skip, title-first VoIP scan, mtime+WAL-gated SQLite/screenshot watchers, thread-local `IMMDeviceEnumerator`, 5s SafeExamBrowser cache, and top-band `CursorMoved` gating.
-7. **GitHub repo & updater resilience**: Both Settings sidebar version badge and `Update Aplikasi` card must open `https://github.com/kyyyyraa/SelaBar`; `updater::check_latest_release` must fall back to `/releases/latest` redirect whenever `api.github.com` returns 403/429.
+7. **GitHub repo & updater resilience**: Both Settings sidebar version badge and `Update Aplikasi` card must open `https://github.com/Sarvajit007/SelaBar`; `updater::check_latest_release` must fall back to `/releases/latest` redirect whenever `api.github.com` returns 403/429.
 8. **All clocks obey `settings.timeFormat`**: Never hardcode `%I:%M` or `%H:%M` directly in UI code — always use `state::format_time_local`, `state::format_clock_parts`, `state::format_epoch_time`, or `state::format_hhmm_str`, including the Home Companion clock card (`home.rs`), Calendar agenda (`calendar.rs`), closed strip, reminders, and notifications.
 9. **Instant outside-click close without idle wakeups**: `click_through.rs` only sends `UiEvent::OutsideClick` when `notch_open == true` and never engages left-button `release_grace` for clicks started outside the notch; `WM_ACTIVATE(WA_INACTIVE)` clears focus and closes unpinned tabs without dismissing active popups.

@@ -36,7 +36,7 @@ impl VoiceManager {
         let tts = match WinRtTts::new() {
             Ok(t) => Some(t),
             Err(e) => {
-                eprintln!("[SelaBar] WinRT TTS unavailable: {:?}", e);
+                eprintln!("[Cloud] WinRT TTS unavailable: {:?}", e);
                 None
             }
         };

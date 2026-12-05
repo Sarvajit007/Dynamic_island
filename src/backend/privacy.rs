@@ -60,7 +60,7 @@ fn process_stem_from_pid(pid: u32) -> Option<String> {
         if stem.is_empty()
             || matches!(
                 stem.to_lowercase().as_str(),
-                "audiodg" | "svchost" | "system" | "idle" | "frameserver" | "selabar" | "desknotch"
+                "audiodg" | "svchost" | "system" | "idle" | "frameserver" | "cloud" | "desknotch"
             )
         {
             None

@@ -540,7 +540,7 @@ pub fn run_window<A: UiApp + 'static>(
             .map(|h| HINSTANCE(h.0))
             .unwrap_or_default();
 
-        let class_name: Vec<u16> = "SelaBarOverlayWnd\0".encode_utf16().collect();
+        let class_name: Vec<u16> = "CloudOverlayWnd\0".encode_utf16().collect();
         let h_icon = LoadIconW(Some(hinst), PCWSTR(1usize as *const u16)).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -560,7 +560,7 @@ pub fn run_window<A: UiApp + 'static>(
             | WS_EX_TOOLWINDOW
             | WS_EX_NOACTIVATE
             | WS_EX_TRANSPARENT;
-        let title: Vec<u16> = "SelaBar\0".encode_utf16().collect();
+        let title: Vec<u16> = "Cloud\0".encode_utf16().collect();
         let hwnd = CreateWindowExW(
             ex_style,
             PCWSTR(class_name.as_ptr()),

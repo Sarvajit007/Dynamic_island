@@ -63,15 +63,15 @@ pub fn has_nvidia_gpu() -> bool {
 pub fn install_root() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
         if !appdata.trim().is_empty() {
-            return PathBuf::from(appdata).join("SelaBar");
+            return PathBuf::from(appdata).join("Cloud");
         }
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.trim().is_empty() {
-            return PathBuf::from(local).join("SelaBar");
+            return PathBuf::from(local).join("Cloud");
         }
     }
-    PathBuf::from(".").join("SelaBar")
+    PathBuf::from(".").join("Cloud")
 }
 
 /// Recursively copies all `.exe` and `.dll` files from `src_dir` flat into `dst_dir`.
@@ -521,10 +521,10 @@ async fn run_download_job(
     ));
     tokio::fs::create_dir_all(&root)
         .await
-        .map_err(|e| DownloadOutcome::Failed(format!("buat folder SelaBar: {}", e)))?;
+        .map_err(|e| DownloadOutcome::Failed(format!("buat folder Cloud: {}", e)))?;
 
     let client = reqwest::Client::builder()
-        .user_agent("SelaBar/0.3.1")
+        .user_agent("Cloud/0.3.1")
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(35))
         .build()
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn flatten_runtime_binaries_extracts_nested_exe_and_dll() {
-        let base = std::env::temp_dir().join(format!("selabar-flatten-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cloud-flatten-test-{}", std::process::id()));
         let src = base.join("src");
         let nested = src.join("Release");
         let dst = base.join("dst");

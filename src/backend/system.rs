@@ -4760,7 +4760,7 @@ fn is_sensitive_read_path(path: &Path) -> bool {
     {
         return true;
     }
-    low.contains("\\.ssh\\") || low.contains("\\selabar\\store.json")
+    low.contains("\\.ssh\\") || low.contains("\\cloud\\store.json")
 }
 
 fn decode_basic_xml_entities(s: &str) -> String {
@@ -5436,7 +5436,7 @@ fn collect_yt_videos(v: &Value, out: &mut Vec<(u64, String, String, String)>) {
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const STARTUP_APPROVED_RUN_PATH: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const RUN_VALUE_NAME: &str = "SelaBar";
+const RUN_VALUE_NAME: &str = "Cloud";
 const LEGACY_RUN_VALUE_NAME: &str = "DeskNotch";
 
 fn query_run_value(
@@ -5520,11 +5520,11 @@ fn start_menu_shortcut_path() -> Option<std::path::PathBuf> {
             .join("Windows")
             .join("Start Menu")
             .join("Programs")
-            .join("SelaBar.lnk"),
+            .join("Cloud.lnk"),
     )
 }
 
-/// Ensures portable `SelaBar.exe` is discoverable from Windows Search, Start Menu,
+/// Ensures portable `Cloud.exe` is discoverable from Windows Search, Start Menu,
 /// and `Win+R` (`App Paths`) automatically on launch, without touching dev `target/` builds.
 pub fn ensure_app_registration() {
     use windows::core::{Interface, PCWSTR};
@@ -5551,7 +5551,7 @@ pub fn ensure_app_registration() {
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    // 1. Ensure Start Menu shortcut (%APPDATA%\Microsoft\Windows\Start Menu\Programs\SelaBar.lnk)
+    // 1. Ensure Start Menu shortcut (%APPDATA%\Microsoft\Windows\Start Menu\Programs\Cloud.lnk)
     if let Some(lnk_path) = start_menu_shortcut_path() {
         let mut needs_write = true;
         unsafe {
@@ -5584,7 +5584,7 @@ pub fn ensure_app_registration() {
                             let _ = std::fs::create_dir_all(parent);
                         }
                         let exe_w = to_wide(&exe_str);
-                        let desc_w = to_wide("SelaBar — Dynamic Notch & Desktop AI Companion");
+                        let desc_w = to_wide("Cloud — Dynamic Notch & Desktop AI Companion");
                         let dir_w = to_wide(&dir_str);
                         let _ = link.SetPath(PCWSTR(exe_w.as_ptr()));
                         if !dir_str.is_empty() {
@@ -5608,10 +5608,10 @@ pub fn ensure_app_registration() {
         }
     }
 
-    // 2. Register HKCU App Paths so `SelaBar` / `Win+R` resolves from anywhere
+    // 2. Register HKCU App Paths so `Cloud` / `Win+R` resolves from anywhere
     unsafe {
         let mut hkey: HKEY = std::ptr::null_mut();
-        let subkey = to_wide(r"Software\Microsoft\Windows\CurrentVersion\App Paths\SelaBar.exe");
+        let subkey = to_wide(r"Software\Microsoft\Windows\CurrentVersion\App Paths\Cloud.exe");
         let status = RegCreateKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &mut hkey);
         if status == 0 {
             let existing = query_run_value(hkey, "");
@@ -5690,7 +5690,7 @@ pub fn set_start_on_boot(enable: bool) -> Result<bool, String> {
                 );
                 if st == 0 {
                     crate::backend::logfile::append(&format!(
-                        "[startup] registered Run\\SelaBar = {}",
+                        "[startup] registered Run\\Cloud = {}",
                         cmdline
                     ));
                     Ok(true)
@@ -5701,7 +5701,7 @@ pub fn set_start_on_boot(enable: bool) -> Result<bool, String> {
         } else {
             let st = RegDeleteValueW(hkey, name.as_ptr());
             if st == 0 || st == ERROR_FILE_NOT_FOUND as u32 {
-                crate::backend::logfile::append("[startup] removed Run\\SelaBar");
+                crate::backend::logfile::append("[startup] removed Run\\Cloud");
                 Ok(true)
             } else {
                 Err(format!("hapus nilai Run gagal (kode {})", st))
@@ -6665,17 +6665,17 @@ mod tests {
     #[test]
     fn strip_verbatim_and_start_menu_path_helper() {
         assert_eq!(
-            strip_verbatim_prefix_path(Path::new(r"\\?\D:\Apps\SelaBar.exe")),
-            std::path::PathBuf::from(r"D:\Apps\SelaBar.exe")
+            strip_verbatim_prefix_path(Path::new(r"\\?\D:\Apps\Cloud.exe")),
+            std::path::PathBuf::from(r"D:\Apps\Cloud.exe")
         );
         assert_eq!(
-            strip_verbatim_prefix_path(Path::new(r"\\?\UNC\server\share\SelaBar.exe")),
-            std::path::PathBuf::from(r"\\server\share\SelaBar.exe")
+            strip_verbatim_prefix_path(Path::new(r"\\?\UNC\server\share\Cloud.exe")),
+            std::path::PathBuf::from(r"\\server\share\Cloud.exe")
         );
         if let Some(p) = start_menu_shortcut_path() {
             let norm = p.to_string_lossy().replace('/', "\\");
             assert!(
-                norm.ends_with(r"Start Menu\Programs\SelaBar.lnk"),
+                norm.ends_with(r"Start Menu\Programs\Cloud.lnk"),
                 "unexpected Start Menu path: {}",
                 norm
             );
@@ -6688,14 +6688,14 @@ mod tests {
         use flate2::Compression;
         use std::io::Write;
 
-        let dir = std::env::temp_dir().join(format!("selabar_read_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cloud_read_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
 
         // 1. Plain text works
         let txt_path = dir.join("notes.txt");
-        std::fs::write(&txt_path, "Halo SelaBar\nBaris kedua").unwrap();
+        std::fs::write(&txt_path, "Halo Cloud\nBaris kedua").unwrap();
         let got_txt = read_local_file_text(txt_path.to_str().unwrap(), 2000).unwrap();
-        assert!(got_txt.contains("Halo SelaBar"));
+        assert!(got_txt.contains("Halo Cloud"));
         assert!(got_txt.contains("Baris kedua"));
 
         // 2. Sensitive paths blocked

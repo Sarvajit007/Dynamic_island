@@ -1196,7 +1196,7 @@ impl D2dEngine {
         }
     }
 
-    /// Renders the SelaBar shell silhouette (`#0b0b0d` Obsidian Black or translucent Glass frost)
+    /// Renders the Cloud shell silhouette (`#0b0b0d` Obsidian Black or translucent Glass frost)
     /// in either top-flush Notch mode or floating Dynamic Island mode.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_notch_shell(

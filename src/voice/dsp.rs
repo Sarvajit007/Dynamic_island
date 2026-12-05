@@ -482,7 +482,7 @@ mod tests {
             VoiceMood::Cheerful
         );
         assert_eq!(
-            detect_voice_mood("Halo! Suara SelaBar siap membantu hari ini!"),
+            detect_voice_mood("Halo! Suara Cloud siap membantu hari ini!"),
             VoiceMood::Cheerful
         );
         assert_eq!(

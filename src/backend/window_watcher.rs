@@ -156,7 +156,7 @@ fn log_file() -> Option<std::path::PathBuf> {
     const MAX_LOG_BYTES: u64 = 256 * 1024;
     let appdata = std::env::var("APPDATA").ok()?;
     let log_path = std::path::Path::new(&appdata)
-        .join("SelaBar")
+        .join("Cloud")
         .join("notch-tuck.log");
     if let Some(dir) = log_path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -305,7 +305,7 @@ unsafe fn inspect_foreground_detail(self_hwnd: HwndHandle) -> FgDetail {
     let mut title_buf = [0u16; 256];
     let title_len = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), 256).max(0) as usize;
     let title = String::from_utf16_lossy(&title_buf[..title_len]);
-    if title == "SelaBar" || title == "DeskNotch" {
+    if title == "Cloud" || title == "DeskNotch" {
         return FgDetail { fullscreen: false, exe: "self".to_string() };
     }
 

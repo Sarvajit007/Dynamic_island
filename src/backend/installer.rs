@@ -1,5 +1,5 @@
 //! Shared Windows installer, uninstaller, Start Menu / Desktop shortcut, and
-//! `Add or Remove Programs` registry management for SelaBar.
+//! `Add or Remove Programs` registry management for Cloud.
 
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -28,9 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const UNINSTALL_REG_PATH: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SelaBar";
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cloud";
 pub const APP_PATHS_REG_PATH: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\App Paths\SelaBar.exe";
+    r"Software\Microsoft\Windows\CurrentVersion\App Paths\Cloud.exe";
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -78,7 +78,7 @@ pub fn default_install_dir() -> PathBuf {
                 .map(|p| PathBuf::from(p).join("AppData").join("Local"))
         })
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
-    base.join("Programs").join("SelaBar")
+    base.join("Programs").join("Cloud")
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -86,7 +86,7 @@ pub fn app_data_dir() -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    appdata.join("SelaBar")
+    appdata.join("Cloud")
 }
 
 pub fn start_menu_shortcut_path() -> Option<PathBuf> {
@@ -97,7 +97,7 @@ pub fn start_menu_shortcut_path() -> Option<PathBuf> {
             .join("Windows")
             .join("Start Menu")
             .join("Programs")
-            .join("SelaBar.lnk"),
+            .join("Cloud.lnk"),
     )
 }
 
@@ -117,17 +117,17 @@ pub fn desktop_dir() -> Option<PathBuf> {
 }
 
 pub fn desktop_shortcut_path() -> Option<PathBuf> {
-    desktop_dir().map(|d| d.join("SelaBar.lnk"))
+    desktop_dir().map(|d| d.join("Cloud.lnk"))
 }
 
 /// Guard ensuring `--uninstall` never recursively deletes shared folders like Downloads,
 /// Desktop, drive roots, or a Rust workspace checkout.
 pub fn is_safe_uninstall_dir(dir: &Path) -> bool {
-    let is_named_selabar = dir
+    let is_named_cloud = dir
         .file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("selabar"));
-    if !is_named_selabar {
+        .is_some_and(|n| n.eq_ignore_ascii_case("cloud"));
+    if !is_named_cloud {
         return false;
     }
     if dir.join("Cargo.toml").exists() {
@@ -167,8 +167,8 @@ fn reg_set_dword(hkey: HKEY, name: &str, value: u32) {
     }
 }
 
-/// Registers SelaBar in `HKCU\...\Uninstall\SelaBar` (Settings -> Apps / Control Panel)
-/// and `HKCU\...\App Paths\SelaBar.exe`.
+/// Registers Cloud in `HKCU\...\Uninstall\Cloud` (Settings -> Apps / Control Panel)
+/// and `HKCU\...\App Paths\Cloud.exe`.
 pub fn register_windows_uninstall(exe_path: &Path) -> Result<(), String> {
     let exe = strip_verbatim_path(exe_path);
     let exe_str = exe.to_string_lossy().into_owned();
@@ -187,9 +187,9 @@ pub fn register_windows_uninstall(exe_path: &Path) -> Result<(), String> {
         if st.0 != 0 {
             return Err(format!("gagal menulis registry Uninstall (kode {})", st.0));
         }
-        reg_set_sz(hkey, Some("DisplayName"), "SelaBar");
+        reg_set_sz(hkey, Some("DisplayName"), "Cloud");
         reg_set_sz(hkey, Some("DisplayVersion"), env!("CARGO_PKG_VERSION"));
-        reg_set_sz(hkey, Some("Publisher"), "SelaBar");
+        reg_set_sz(hkey, Some("Publisher"), "Cloud");
         reg_set_sz(hkey, Some("DisplayIcon"), &format!("{},0", exe_str));
         if !dir_str.is_empty() {
             reg_set_sz(hkey, Some("InstallLocation"), &dir_str);
@@ -204,7 +204,7 @@ pub fn register_windows_uninstall(exe_path: &Path) -> Result<(), String> {
             Some("QuietUninstallString"),
             &format!("\"{}\" --uninstall --quiet", exe_str),
         );
-        reg_set_sz(hkey, Some("URLInfoAbout"), "https://github.com/kyyyyraa/SelaBar");
+        reg_set_sz(hkey, Some("URLInfoAbout"), "https://github.com/Sarvajit007/SelaBar");
         reg_set_dword(hkey, "EstimatedSize", size_kb);
         reg_set_dword(hkey, "NoModify", 1);
         reg_set_dword(hkey, "NoRepair", 1);
@@ -224,7 +224,7 @@ pub fn register_windows_uninstall(exe_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes SelaBar entries from Windows Uninstall, App Paths, and Run startup keys.
+/// Removes Cloud entries from Windows Uninstall, App Paths, and Run startup keys.
 pub fn unregister_windows_entries() {
     unsafe {
         let uninst = to_wide(UNINSTALL_REG_PATH);
@@ -246,7 +246,7 @@ pub fn unregister_windows_entries() {
         )
         .0 == 0
         {
-            let v1 = to_wide("SelaBar");
+            let v1 = to_wide("Cloud");
             let v2 = to_wide("DeskNotch");
             let _ = RegDeleteValueW(run_hkey, PCWSTR(v1.as_ptr()));
             let _ = RegDeleteValueW(run_hkey, PCWSTR(v2.as_ptr()));
@@ -310,7 +310,7 @@ pub fn remove_shortcuts() {
     if let Some(sm_lnk) = start_menu_shortcut_path() {
         let _ = fs::remove_file(&sm_lnk);
         if let Some(parent) = sm_lnk.parent() {
-            let folder = parent.join("SelaBar");
+            let folder = parent.join("Cloud");
             if folder.exists() {
                 let _ = fs::remove_dir_all(&folder);
             }
@@ -320,7 +320,7 @@ pub fn remove_shortcuts() {
         let _ = fs::remove_file(desk_lnk);
     }
     if let Some(up) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        let _ = fs::remove_file(PathBuf::from(up).join("Desktop").join("SelaBar.lnk"));
+        let _ = fs::remove_file(PathBuf::from(up).join("Desktop").join("Cloud.lnk"));
     }
 }
 
@@ -344,10 +344,10 @@ pub fn set_run_at_startup(enable: bool, exe_path: Option<&Path>) -> Result<(), S
                 ),
             };
             let cmd = format!("\"{}\"", target.display());
-            reg_set_sz(hkey, Some("SelaBar"), &cmd);
+            reg_set_sz(hkey, Some("Cloud"), &cmd);
             Ok(())
         } else {
-            let name = to_wide("SelaBar");
+            let name = to_wide("Cloud");
             let _ = RegDeleteValueW(hkey, PCWSTR(name.as_ptr()));
             Ok(())
         };
@@ -369,7 +369,7 @@ pub fn set_run_at_startup(enable: bool, exe_path: Option<&Path>) -> Result<(), S
         {
             let _ = RegDeleteValueW(approved_hkey, PCWSTR(legacy.as_ptr()));
             if enable {
-                let name = to_wide("SelaBar");
+                let name = to_wide("Cloud");
                 let _ = RegDeleteValueW(approved_hkey, PCWSTR(name.as_ptr()));
             }
             let _ = RegCloseKey(approved_hkey);
@@ -378,7 +378,7 @@ pub fn set_run_at_startup(enable: bool, exe_path: Option<&Path>) -> Result<(), S
     }
 }
 
-fn find_selabar_pids(exclude_pid: u32) -> Vec<u32> {
+fn find_cloud_pids(exclude_pid: u32) -> Vec<u32> {
     let mut pids = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
@@ -396,7 +396,7 @@ fn find_selabar_pids(exclude_pid: u32) -> Vec<u32> {
                     .position(|&c| c == 0)
                     .unwrap_or(entry.szExeFile.len());
                 let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-                if name.eq_ignore_ascii_case("SelaBar.exe")
+                if name.eq_ignore_ascii_case("Cloud.exe")
                     && entry.th32ProcessID != 0
                     && entry.th32ProcessID != exclude_pid
                 {
@@ -412,10 +412,10 @@ fn find_selabar_pids(exclude_pid: u32) -> Vec<u32> {
     pids
 }
 
-/// Gracefully closes any running `SelaBar.exe` instances (`PID != exclude_pid`) and
+/// Gracefully closes any running `Cloud.exe` instances (`PID != exclude_pid`) and
 /// terminates stragglers so the binary file can be updated or removed cleanly.
-pub fn stop_running_selabar(exclude_pid: u32) {
-    let class_w = to_wide("SelaBarOverlayWnd");
+pub fn stop_running_cloud(exclude_pid: u32) {
+    let class_w = to_wide("CloudOverlayWnd");
     unsafe {
         if let Ok(hwnd) = FindWindowW(PCWSTR(class_w.as_ptr()), PCWSTR::null()) {
             if !hwnd.0.is_null() {
@@ -426,13 +426,13 @@ pub fn stop_running_selabar(exclude_pid: u32) {
 
     let deadline = Instant::now() + Duration::from_millis(1200);
     while Instant::now() < deadline {
-        if find_selabar_pids(exclude_pid).is_empty() {
+        if find_cloud_pids(exclude_pid).is_empty() {
             return;
         }
         thread::sleep(Duration::from_millis(120));
     }
 
-    for pid in find_selabar_pids(exclude_pid) {
+    for pid in find_cloud_pids(exclude_pid) {
         unsafe {
             if let Ok(proc_h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
                 let _ = TerminateProcess(proc_h, 0);
@@ -443,7 +443,7 @@ pub fn stop_running_selabar(exclude_pid: u32) {
     thread::sleep(Duration::from_millis(350));
 }
 
-/// Installs `payload_exe` into `install_dir\SelaBar.exe`, registers Windows Uninstall +
+/// Installs `payload_exe` into `install_dir\Cloud.exe`, registers Windows Uninstall +
 /// App Paths entries, creates requested shortcuts, and sets auto-start.
 pub fn install_payload(
     payload_exe: &[u8],
@@ -451,16 +451,16 @@ pub fn install_payload(
     opts: &InstallOptions,
 ) -> Result<PathBuf, String> {
     if payload_exe.is_empty() {
-        return Err("Payload SelaBar.exe kosong".to_string());
+        return Err("Payload Cloud.exe kosong".to_string());
     }
-    stop_running_selabar(std::process::id());
+    stop_running_cloud(std::process::id());
 
     let clean_dir = strip_verbatim_path(install_dir);
     fs::create_dir_all(&clean_dir)
         .map_err(|e| format!("Gagal membuat folder '{}': {}", clean_dir.display(), e))?;
 
-    let dest_exe = clean_dir.join("SelaBar.exe");
-    let tmp_exe = clean_dir.join("SelaBar.exe.tmp");
+    let dest_exe = clean_dir.join("Cloud.exe");
+    let tmp_exe = clean_dir.join("Cloud.exe.tmp");
 
     fs::write(&tmp_exe, payload_exe)
         .map_err(|e| format!("Gagal menulis file sementara: {}", e))?;
@@ -484,7 +484,7 @@ pub fn install_payload(
     }
     if !installed {
         let _ = fs::remove_file(&tmp_exe);
-        return Err(format!("Gagal menimpa SelaBar.exe ({})", last_err));
+        return Err(format!("Gagal menimpa Cloud.exe ({})", last_err));
     }
 
     register_windows_uninstall(&dest_exe)?;
@@ -495,7 +495,7 @@ pub fn install_payload(
                 &sm_lnk,
                 &dest_exe,
                 None,
-                "SelaBar — Dynamic Notch & Desktop AI Companion",
+                "Cloud — Dynamic Notch & Desktop AI Companion",
             );
         }
     }
@@ -505,7 +505,7 @@ pub fn install_payload(
                 &desk_lnk,
                 &dest_exe,
                 None,
-                "SelaBar — Dynamic Notch & Desktop AI Companion",
+                "Cloud — Dynamic Notch & Desktop AI Companion",
             );
         }
     }
@@ -520,12 +520,12 @@ fn msg_box(title: &str, text: &str, flags: windows::Win32::UI::WindowsAndMessagi
     unsafe { MessageBoxW(Some(HWND::default()), PCWSTR(bw.as_ptr()), PCWSTR(tw.as_ptr()), flags).0 }
 }
 
-/// Handles `SelaBar.exe --uninstall [--quiet]` triggered from Windows Settings -> Apps.
+/// Handles `Cloud.exe --uninstall [--quiet]` triggered from Windows Settings -> Apps.
 pub fn run_uninstaller(quiet: bool) -> i32 {
     if !quiet {
         let confirm = msg_box(
-            "Uninstall SelaBar",
-            "Yakin ingin menghapus SelaBar dari komputer ini?\n\nShortcut Start Menu, Desktop, Startup, dan entri aplikasi Windows akan dihapus.",
+            "Uninstall Cloud",
+            "Yakin ingin menghapus Cloud dari komputer ini?\n\nShortcut Start Menu, Desktop, Startup, dan entri aplikasi Windows akan dihapus.",
             MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND,
         );
         if confirm != IDYES.0 {
@@ -537,7 +537,7 @@ pub fn run_uninstaller(quiet: bool) -> i32 {
     let data_dir = app_data_dir();
     if !quiet && data_dir.exists() {
         let ask_data = msg_box(
-            "Data Pengguna SelaBar",
+            "Data Pengguna Cloud",
             &format!(
                 "Hapus juga pengaturan, API key, dan model Whisper yang tersimpan di:\n{}?",
                 data_dir.display()
@@ -547,7 +547,7 @@ pub fn run_uninstaller(quiet: bool) -> i32 {
         remove_user_data = ask_data == IDYES.0;
     }
 
-    stop_running_selabar(std::process::id());
+    stop_running_cloud(std::process::id());
     unregister_windows_entries();
     remove_shortcuts();
 
@@ -581,8 +581,8 @@ pub fn run_uninstaller(quiet: bool) -> i32 {
 
     if !quiet {
         msg_box(
-            "Uninstall SelaBar Selesai",
-            "SelaBar berhasil dihapus dari sistem Anda.",
+            "Uninstall Cloud Selesai",
+            "Cloud berhasil dihapus dari sistem Anda.",
             MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
         );
     }
@@ -599,9 +599,9 @@ mod tests {
     #[test]
     fn safe_uninstall_dir_rejects_shared_folders_and_workspaces() {
         let dedicated = std::env::temp_dir()
-            .join(format!("selabar-inst-safe-{}", std::process::id()))
+            .join(format!("cloud-inst-safe-{}", std::process::id()))
             .join("Programs")
-            .join("SelaBar");
+            .join("Cloud");
         assert!(is_safe_uninstall_dir(&dedicated));
 
         let downloads = PathBuf::from(r"C:\Users\Demo\Downloads");
@@ -613,12 +613,12 @@ mod tests {
         let drive_root = PathBuf::from(r"D:\");
         assert!(!is_safe_uninstall_dir(&drive_root));
 
-        let target_dir = PathBuf::from(r"D:\repo\target\release\SelaBar");
+        let target_dir = PathBuf::from(r"D:\repo\target\release\Cloud");
         assert!(!is_safe_uninstall_dir(&target_dir));
 
         let repo_dir = std::env::temp_dir()
-            .join(format!("selabar-repo-guard-{}", std::process::id()))
-            .join("SelaBar");
+            .join(format!("cloud-repo-guard-{}", std::process::id()))
+            .join("Cloud");
         std::fs::create_dir_all(&repo_dir).unwrap();
         std::fs::write(repo_dir.join("Cargo.toml"), "[package]\nname=\"x\"\n").unwrap();
         assert!(!is_safe_uninstall_dir(&repo_dir));

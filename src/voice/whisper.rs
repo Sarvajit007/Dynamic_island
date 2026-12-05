@@ -7,7 +7,7 @@ use std::time::Instant;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Resolves local `whisper-cuda/`, `whisper-cpu/`, `models/`, and `desknotch-models/` folders
-/// relative to the binary, AppData (`SelaBar` or legacy `DeskNotchNative`), runtime env override,
+/// relative to the binary, AppData (`Cloud` or legacy `DeskNotchNative`), runtime env override,
 /// or dev cargo workspace.
 pub fn runtime_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
@@ -34,7 +34,7 @@ pub fn runtime_roots() -> Vec<PathBuf> {
             }
         }
     }
-    for app_folder in ["SelaBar", "DeskNotchNative"] {
+    for app_folder in ["Cloud", "DeskNotchNative"] {
         for var in ["APPDATA", "LOCALAPPDATA"] {
             if let Ok(base) = std::env::var(var) {
                 if !base.trim().is_empty() {
@@ -309,7 +309,7 @@ pub fn transcribe_samples_sync(samples: &[f32], lang: &str) -> Result<(String, u
     let t0 = Instant::now();
 
     let tmp = std::env::temp_dir().join(format!(
-        "selabar-stt-{}-{}.wav",
+        "cloud-stt-{}-{}.wav",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -600,8 +600,8 @@ mod tests {
     }
 
     #[test]
-    fn resolves_selabar_q5_and_cpu_layout_in_custom_roots() {
-        let base = std::env::temp_dir().join(format!("selabar-whisper-test-{}", std::process::id()));
+    fn resolves_cloud_q5_and_cpu_layout_in_custom_roots() {
+        let base = std::env::temp_dir().join(format!("cloud-whisper-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("whisper-cpu")).unwrap();
         std::fs::create_dir_all(base.join("models")).unwrap();
@@ -622,7 +622,7 @@ mod tests {
 
     #[test]
     fn resolves_nested_release_cli_and_any_ggml_model_file() {
-        let base = std::env::temp_dir().join(format!("selabar-whisper-nested-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cloud-whisper-nested-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("whisper-cpu").join("Release")).unwrap();
         std::fs::create_dir_all(base.join("models")).unwrap();

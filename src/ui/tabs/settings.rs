@@ -247,7 +247,7 @@ pub fn draw_settings(
         "set_github",
         ver_r,
         CursorKind::Pointer,
-        Some("Open SelaBar GitHub repository (github.com/kyyyyraa/SelaBar)".to_string()),
+        Some("Open Cloud GitHub repository (github.com/Sarvajit007/SelaBar)".to_string()),
         input,
     );
     if ver_h.hovered {
@@ -255,7 +255,7 @@ pub fn draw_settings(
     }
     let ver_col = Color::white(if ver_h.hovered { 0.90 } else { 0.48 });
     d2d.draw_text(
-        concat!("SelaBar v", env!("CARGO_PKG_VERSION")),
+        concat!("Cloud v", env!("CARGO_PKG_VERSION")),
         Rect::new(ver_r.x + 8.0, ver_r.y, ver_r.w - 24.0, ver_r.h),
         &TextStyle::default()
             .size(10.0)
@@ -1147,7 +1147,7 @@ pub fn draw_settings(
             ) {
                 let vm = Arc::clone(voice_mgr);
                 rt.spawn_blocking(move || {
-                    let _ = vm.test_speak("Hello! SelaBar voice is ready to help today!");
+                    let _ = vm.test_speak("Hello! Cloud voice is ready to help today!");
                 });
             }
             if draw_pill_btn(
@@ -1643,14 +1643,14 @@ pub fn draw_settings(
                     info.version,
                     updater::CURRENT_VERSION
                 ),
-                None => format!("Installed version: SelaBar v{}", updater::CURRENT_VERSION),
+                None => format!("Installed version: Cloud v{}", updater::CURRENT_VERSION),
             };
             let subline = if !state.update_status.is_empty() {
                 state.update_status.as_str()
             } else if state.update_checking {
                 "Checking latest release on GitHub..."
             } else {
-                "Connected to github.com/kyyyyraa/SelaBar"
+                "Connected to github.com/Sarvajit007/SelaBar"
             };
             let btns_w = 216.0;
             let text_w = (uw - btns_w - 8.0).max(110.0);
@@ -1659,7 +1659,7 @@ pub fn draw_settings(
                 "set_upd_repo_head",
                 head_r,
                 CursorKind::Pointer,
-                Some("Open SelaBar GitHub repository (github.com/kyyyyraa/SelaBar)".to_string()),
+                Some("Open Cloud GitHub repository (github.com/Sarvajit007/SelaBar)".to_string()),
                 input,
             );
             d2d.draw_text(
@@ -1761,7 +1761,7 @@ pub fn draw_settings(
                 {
                     state.update_downloading = true;
                     state.update_status =
-                        format!("Downloading SelaBar v{} from GitHub...", info.version);
+                        format!("Downloading Cloud v{} from GitHub...", info.version);
                     let u = ui.clone();
                     rt.spawn(async move {
                         let res = updater::download_and_launch_installer(&info).await;
