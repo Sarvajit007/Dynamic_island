@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="Cloud Logo" width="96" />
 </p>
 
-<h1 align="center">Cloud v0.3.2</h1>
+<h1 align="center">Cloud v0.3.3</h1>
 
 <p align="center">
   <strong>Dynamic Island, Dynamic Notch &amp; Desktop AI Companion untuk Windows (Pure Rust + Direct2D)</strong>
@@ -33,7 +33,7 @@
 ---
 
 <p align="center">
-  <a href="https://github.com/Sarvajit007/cloud_island/releases/latest"><strong>⬇ Unduh Cloud v0.3.2</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/Sarvajit007/cloud_island/releases/latest"><strong>⬇ Unduh Cloud v0.3.3</strong></a> &nbsp;•&nbsp;
   <a href="https://github.com/Sarvajit007/cloud_island/stargazers"><strong>⭐ Kasih Star di GitHub</strong></a>
 </p>
 
@@ -89,10 +89,10 @@
 - **Shortcut Suara & AI**: `Ctrl+Alt+V` (**Live Voice AI**), `Ctrl+Alt+D` (**Dikte langsung ke kursor**), `Ctrl+Alt+C` (**Mode Ask** cepat), serta `Esc` (dengan penghentian suara yang bersih saat berpindah ke Mode Ask).
 - **Downloader Model Whisper Bawaan & Edge Neural TTS**: Pilihan unduhan model **CPU (~190 MB)** atau **CUDA (~882 MB)** ke `%APPDATA%\Cloud\`, serta suara neural alami (*Gadis / Ardi*) dengan fallback otomatis ke suara offline Windows (*Andika*).
 
-### 5. Companion Interaktif, Focus Timer & Perbaikan Bug v0.3.2
+### 5. Companion Interaktif, Focus Timer & Perbaikan Bug v0.3.3
 - Maskot 3D interaktif dengan **Focus Timer (Pomodoro)**, partikel audio, dan mode **Auto Sleep**.
-- **Perbaikan Bug v0.3.2**: UI notch kini 100% Bahasa Inggris yang konsisten, dukungan *OLE drag-out* (`DoDragDrop`) dari File Shelf langsung ke form upload browser/Explorer, monitor usage AI lokal asli (**Claude Code, Codex CLI, & Antigravity `agy` 5 jam / mingguan**), pencocokan artis lirik lebih ketat, `read_file` read-only di mode Auto Asisten, lebar tab Focus & Tasks adaptif, serta deduplikasi notifikasi (`ToastDeduper`) agar notifikasi lama yang sudah dibaca tidak muncul ulang.
-- **Installer Resmi & Auto-Update**: Tersedia `Cloud-v0.3.2-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
+- **Perbaikan Bug v0.3.3**: UI notch kini 100% Bahasa Inggris yang konsisten, dukungan *OLE drag-out* (`DoDragDrop`) dari File Shelf langsung ke form upload browser/Explorer, monitor usage AI lokal asli (**Claude Code, Codex CLI, & Antigravity `agy` 5 jam / mingguan**), pencocokan artis lirik lebih ketat, `read_file` read-only di mode Auto Asisten, lebar tab Focus & Tasks adaptif, serta deduplikasi notifikasi (`ToastDeduper`) agar notifikasi lama yang sudah dibaca tidak muncul ulang.
+- **Installer Resmi & Auto-Update**: Tersedia `Cloud-v0.3.3-Setup.exe` (terdaftar resmi di *Windows Settings → Apps*, Start Menu & Desktop shortcut) plus pemeriksaan update otomatis ke GitHub Releases.
 
 ### 6. Multi-Provider AI (Auto-Fallback), Approval Card & Keamanan
 - Mendukung **Google Gemini (AI Studio API Key)**, **OpenAI-Compatible**, serta **Local / Custom Router** dengan auto-fallback bila salah satu endpoint limit/error, serta mode akses **Auto / Manual**.
@@ -102,8 +102,8 @@
 
 ## Cara Download & Menjalankan (GitHub Releases)
 
-1. **Rekomendasi (Installer)**: Unduh **`Cloud-v0.3.2-Setup.exe`** dari halaman [GitHub Releases](https://github.com/Sarvajit007/cloud_island/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\Cloud`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
-2. **Opsi Portabel**: Unduh **`Cloud-v0.3.2-win64-portable.zip`** atau **`Cloud.exe`** langsung.
+1. **Rekomendasi (Installer)**: Unduh **`Cloud-v0.3.3-Setup.exe`** dari halaman [GitHub Releases](https://github.com/Sarvajit007/cloud_island/releases/latest) dan jalankan — otomatis memasang ke `%LOCALAPPDATA%\Programs\Cloud`, membuat shortcut Start Menu & Desktop, serta terdaftar resmi di *Windows Settings → Apps* untuk uninstall bersih.
+2. **Opsi Portabel**: Unduh **`Cloud-v0.3.3-win64-portable.zip`** atau **`Cloud.exe`** langsung.
 3. *(Opsional)* Untuk mengaktifkan input suara offline (Whisper), tekan `Ctrl+Alt+V` lalu pilih **Download** → pilih versi **CPU (~190 MB)** atau **CUDA (~882 MB)**.
 4. Buka **Settings → General** untuk mengisi Google Gemini (AI Studio API Key), endpoint OpenAI-Compatible, dan/atau Local Router milikmu, serta Mode Akses (**Auto / Manual**).
 
@@ -128,7 +128,7 @@ Prasyarat: Rust toolchain stabil + Windows 10/11 SDK (`rc.exe`).
 # Jalankan unit test
 cargo test -- --skip resolves_whisper_cuda_and_model_locally
 
-# Build binary release (otomatis menyematkan icon.ico & metadata v0.3.2)
+# Build binary release (otomatis menyematkan icon.ico & metadata v0.3.3)
 cargo build --release --bin Cloud
 
 # Kemas aset rilis ke folder dist\

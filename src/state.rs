@@ -370,11 +370,15 @@ impl Settings {
         } else {
             self.time_format = "24h".to_string();
         }
-        if self.ui_language.trim().eq_ignore_ascii_case("id") {
-            self.ui_language = "id".to_string();
-        } else {
-            self.ui_language = "en".to_string();
+        self.ui_language = match self.ui_language.trim().to_ascii_lowercase().as_str() {
+            "id" => "id",
+            "es" => "es",
+            "fr" => "fr",
+            "de" => "de",
+            "hi" => "hi",
+            _ => "en",
         }
+        .to_string();
         if self.shell_mode.trim().eq_ignore_ascii_case("island") {
             self.shell_mode = "island".to_string();
         } else {
@@ -402,6 +406,17 @@ impl Settings {
 
     pub fn is_id(&self) -> bool {
         self.ui_language == "id"
+    }
+
+    pub fn language_name(&self) -> &'static str {
+        match self.ui_language.as_str() {
+            "id" => "Indonesian",
+            "es" => "Spanish",
+            "fr" => "French",
+            "de" => "German",
+            "hi" => "Hindi",
+            _ => "English",
+        }
     }
 
     pub fn is_island(&self) -> bool {
@@ -778,11 +793,23 @@ mod tests {
     }
 
     #[test]
-    fn ui_language_defaults_to_en_and_accepts_id() {
+    fn ui_language_defaults_to_en_and_accepts_supported_languages() {
         assert_eq!(Settings::from_value(&json!({})).ui_language, "en");
         assert!(!Settings::from_value(&json!({})).is_id());
         assert!(Settings::from_value(&json!({ "uiLanguage": "id" })).is_id());
-        assert!(!Settings::from_value(&json!({ "uiLanguage": "fr" })).is_id());
+        assert_eq!(Settings::from_value(&json!({ "uiLanguage": "fr" })).ui_language, "fr");
+        assert_eq!(
+            Settings::from_value(&json!({ "uiLanguage": "es" })).language_name(),
+            "Spanish"
+        );
+        assert_eq!(
+            Settings::from_value(&json!({})).language_name(),
+            "English"
+        );
+        assert_eq!(
+            Settings::from_value(&json!({ "uiLanguage": "invalid" })).ui_language,
+            "en"
+        );
     }
 
     #[test]

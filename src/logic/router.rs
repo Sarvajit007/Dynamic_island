@@ -757,16 +757,20 @@ pub async fn ask(
         return Err(NO_PROVIDER_MSG.to_string());
     }
 
+    let language = store.get_settings().language_name();
     let sys_prompt = match surface {
-        RouterSurface::Conversation => {
-            "Kamu adalah asisten Cloud di Windows dalam mode percakapan. Bantu pengguna menjawab, menganalisis gambar/tangkapan layar, dan menjelaskan dengan ramah, jelas, dan akurat dalam bahasa Indonesia."
-        }
-        RouterSurface::General => {
-            "Kamu adalah asisten Cloud di Windows. Jawab pertanyaan pengguna dengan jelas, akurat, ringkas, dan dalam bahasa Indonesia."
-        }
-        RouterSurface::Voice => {
-            "Kamu adalah asisten suara Cloud di Windows. Jawabanmu dibacakan langsung lewat suara TTS, jadi jawab sangat singkat dan padat (1-2 kalimat) dalam bahasa Indonesia. Jangan pernah menolak dengan alasan tidak punya izin atau akses ke laptop, karena aplikasi Cloud yang menangani integrasi sistem."
-        }
+        RouterSurface::Conversation => format!(
+            "You are Cloud, a Windows desktop conversation assistant. Help the user answer questions, analyze images/screenshots, and explain things clearly and accurately. Always respond in {} unless the user explicitly requests another language.",
+            language
+        ),
+        RouterSurface::General => format!(
+            "You are Cloud, a Windows desktop assistant. Answer the user's questions clearly, accurately, and concisely. Always respond in {} unless the user explicitly requests another language.",
+            language
+        ),
+        RouterSurface::Voice => format!(
+            "You are Cloud's voice assistant on Windows. Your response is spoken by TTS, so answer very briefly in 1-2 sentences. Always respond in {} unless the user explicitly requests another language. Do not refuse by claiming you lack access to the laptop because Cloud handles system integration.",
+            language
+        ),
     };
 
     let mut messages = vec![json!({ "role": "system", "content": sys_prompt })];
@@ -816,7 +820,7 @@ pub async fn ask(
     })
 }
 
-fn build_action_prompt(tools: &[(&str, &str, &str)]) -> String {
+fn build_action_prompt(tools: &[(&str, &str, &str)], language: &str) -> String {
     let now = Local::now();
     let now_str = now.format("%Y-%m-%d %H:%M (WIB)").to_string();
     let tools_json: Vec<Value> = tools
@@ -825,7 +829,8 @@ fn build_action_prompt(tools: &[(&str, &str, &str)]) -> String {
         .collect();
 
     format!(
-        "Kamu adalah agen AI asisten Windows bernama Cloud. Aplikasi Cloud yang mengeksekusi rencana tool langsung di laptop pengguna (dengan kartu izin jika perlu).\n\
+        "You are Cloud, a Windows desktop AI agent. Cloud executes tool plans directly on the user's laptop (with an approval card when needed).\n\
+Always reply to the user in {} unless the user explicitly requests another language.\n\
 Jangan pernah menolak, jangan minta user mengetik perintah sendiri, dan jangan minta konfirmasi teks.\n\
 Pahami maksud user dari kalimat alami (bukan kata kunci kaku). Contoh: \"coba cari file dengan kata cv ada apa saja\" = cari file bernama cv (query=\"cv\"), bukan menyalin seluruh kalimat. Untuk pertanyaan tentang sistem (dolar/kurs, install, kondisi laptop), pilih tool yang sesuai atau jawab langsung; jangan memperlakukan semua input sebagai perintah parser.\n\
 Balas HANYA SATU objek JSON valid berbentuk {{\"steps\":[{{\"tool\":\"<nama tool>\",\"args\":{{...}}}}],\"say\":\"<konfirmasi pendek>\"}} (maksimal 6 langkah).\n\
@@ -855,9 +860,12 @@ Contoh:\n\
 11) \"tambah tugas beli kopi\" -> {{\"steps\":[{{\"tool\":\"todo_add\",\"args\":{{\"text\":\"beli kopi\"}}}}],\"say\":\"Ditambahkan ke to-do.\"}}\n\
 12) \"siapa penemu lampu\" -> {{\"steps\":[],\"say\":\"Thomas Alva Edison dikenal sebagai penemu bola lampu pijar komersial.\"}}\n\
 Waktu lokal saat ini: {}\n\
-Daftar tool: {}",
+Daftar tool: {}\n\
+Important: every user-facing `say` value and final response must be written in {}. Keep tool names and JSON keys unchanged.",
+        language,
         now_str,
-        serde_json::to_string(&tools_json).unwrap_or_default()
+        serde_json::to_string(&tools_json).unwrap_or_default(),
+        language
     )
 }
 
@@ -877,7 +885,8 @@ pub async fn ask_action(
         };
     }
 
-    let sys = build_action_prompt(tools);
+    let language = store.get_settings().language_name();
+    let sys = build_action_prompt(tools, language);
     let mut messages = vec![json!({ "role": "system", "content": sys })];
     for entry in convo_recent(store, 6) {
         if entry.role == "user" && entry.text == text {
@@ -920,14 +929,21 @@ pub async fn summarize_tool_result(
     user_text: &str,
     tool_outputs: &str,
 ) -> Result<String, String> {
+    let language = store.get_settings().language_name();
     let prompt = format!(
-        "Permintaan pengguna:\n{}\n\nHasil nyata yang baru saja dijalankan Cloud di laptop pengguna:\n{}\n\n{}",
+        "User request:\n{}\n\nActual results just executed by Cloud on the user's laptop:\n{}\n\n{}",
         user_text,
         tool_outputs,
         if surface == RouterSurface::Voice {
-            "Jawab sangat singkat dalam 1-2 kalimat bahasa Indonesia agar enak dibacakan TTS berdasarkan hasil di atas."
+            format!(
+                "Answer very briefly in 1-2 sentences in {} so the result sounds natural when spoken by TTS.",
+                language
+            )
         } else {
-            "Berikan jawaban final yang jelas, ringkas, langsung ke inti dalam bahasa Indonesia berdasarkan hasil eksekusi nyata di atas. Jangan suruh user menjalankan perintah lagi."
+            format!(
+                "Give a clear, concise final answer in {} based on the actual results above. Do not ask the user to run commands again.",
+                language
+            )
         }
     );
     let res = ask(store, ui, &prompt, None, surface, true).await?;
@@ -1289,11 +1305,18 @@ pub fn build_agent_system_prompt(store: &StoreManager, surface: RouterSurface) -
     let user_profile = std::env::var("USERPROFILE")
         .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().to_string());
     let mem_block = crate::logic::memory::prompt_block(store);
+    let language = store.get_settings().language_name();
 
     let style_rule = if surface == RouterSurface::Voice {
-        "Mode Suara: wajib jawab 100% dalam bahasa Indonesia alami (JANGAN pernah mengeluarkan huruf Mandarin/CJK atau bahasa asing lain di luar istilah teknis/judul). Jawaban final dibacakan langsung lewat TTS, wajib sangat singkat, padat, dan to the point (1-2 kalimat bahasa Indonesia alami). DILARANG memakai emoji, simbol (✓, ×, •), markdown (**, `, #), URL lengkap, atau path file panjang."
+        format!(
+            "Voice mode: always reply in {} (unless the user explicitly requests another language). The final answer is spoken by TTS, so keep it very short, direct, and natural (1-2 sentences). Do not use emoji, symbols (✓, ×, •), markdown (**, `, #), full URLs, or long file paths.",
+            language
+        )
     } else {
-        "Wajib jawab 100% dalam bahasa Indonesia yang natural, ringkas, dan jelas (JANGAN pernah memakai huruf Mandarin/CJK)."
+        format!(
+            "Always reply in {} (unless the user explicitly requests another language). Keep responses natural, concise, and clear.",
+            language
+        )
     };
 
     let mut prompt = format!(

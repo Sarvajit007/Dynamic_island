@@ -2884,9 +2884,13 @@ async fn run_agent_loop(
     if is_cancelled(&cancel) {
         return cancelled_output();
     }
+    let response_language = svc.store.get_settings().language_name();
     messages.push(json!({
         "role": "user",
-        "content": "Langkah eksekusi selesai. Ringkas semua hasil nyata yang sudah kamu temukan di atas dalam bahasa Indonesia yang jelas untuk pengguna (tanpa memanggil tool lagi)."
+        "content": format!(
+            "Execution steps are complete. Summarize all actual results above clearly for the user in {} without calling any more tools.",
+            response_language
+        )
     }));
     let synth = agent_step(&svc.store, Some(&svc.ui), surface, &messages, false).await;
     if is_cancelled(&cancel) {

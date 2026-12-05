@@ -1228,7 +1228,11 @@ impl UiApp for NotchApp {
                     name: "screen.png".to_string(),
                     size_bytes,
                 }];
-                let prompt = "Lihat screenshot layar penuh terlampir ini. Jelaskan isinya secara ringkas dan jelas dalam Bahasa Indonesia, atau langsung bantu jawab/selesaikan pertanyaan, kode, atau error yang sedang tampil di layar. Jangan ubah atau klik jendela desktop kecuali benar-benar diminta.".to_string();
+                let language = self.settings.language_name();
+                let prompt = format!(
+                    "Analyze the attached full-screen screenshot. Explain it clearly and concisely in {}, or directly help answer/solve the question, code, or error shown. Do not change or click desktop windows unless explicitly requested.",
+                    language
+                );
                 let jh = self.svc.rt.spawn(async move {
                     let res = executor::handle_text_command_for_session(
                         &svc_c,
@@ -2303,11 +2307,16 @@ impl UiApp for NotchApp {
                     .await
                     .unwrap_or((None, String::new()));
 
+                    let language = svc_c.store.get_settings().language_name();
                     let full_prompt = if ocr_txt.is_empty() {
-                        "Lihat screenshot terlampir ini, jelaskan isinya atau bantu selesaikan masalahnya dalam Bahasa Indonesia.".to_string()
+                        format!(
+                            "Analyze the attached screenshot, explain what it shows, or help solve the problem in {}.",
+                            language
+                        )
                     } else {
                         format!(
-                            "Lihat screenshot terlampir ini, jelaskan isinya atau bantu selesaikan masalahnya dalam Bahasa Indonesia.\n\n[Teks OCR dari screenshot]:\n{}",
+                            "Analyze the attached screenshot, explain what it shows, or help solve the problem in {}.\n\n[OCR text from screenshot]:\n{}",
+                            language,
                             ocr_txt
                         )
                     };
@@ -2322,7 +2331,7 @@ impl UiApp for NotchApp {
                     .await
                     {
                         Ok(res) if !res.text.trim().is_empty() => res.text,
-                        Ok(_) => "AI tidak mengembalikan jawaban untuk screenshot ini.".to_string(),
+                        Ok(_) => "AI did not return a response for this screenshot.".to_string(),
                         Err(e) => format!("Failed to analyze screenshot: {}", e),
                     };
                     crate::logic::router::convo_remember_in_session(

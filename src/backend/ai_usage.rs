@@ -559,7 +559,7 @@ async fn try_fetch_claude_oauth_quota(home: Option<&Path>) -> Option<OAuthCacheE
     }
 
     let cl = reqwest::Client::builder()
-        .user_agent("Cloud/0.3.2")
+        .user_agent("Cloud/0.3.3")
         .timeout(Duration::from_secs(6))
         .build()
         .ok()?;
